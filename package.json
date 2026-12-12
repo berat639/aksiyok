@@ -1,5 +1,5 @@
 {
-  "name": "voice-ai",
+  "name": "aksamaz",
   "private": true,
   "workspaces": ["server", "client"],
   "scripts": {

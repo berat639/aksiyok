@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "voice-ai",
+      "name": "aksamaz",
       "dependencies": {
         "@fullcalendar/resource-daygrid": "^6.1.21",
         "glob": "^13.0.6",
@@ -16,7 +16,7 @@
       },
     },
     "client": {
-      "name": "@voice-ai/client",
+      "name": "@aksamaz/client",
       "version": "0.0.1",
       "dependencies": {
         "@cornerstonejs/core": "^5.10.7",
@@ -61,7 +61,7 @@
       },
     },
     "server": {
-      "name": "@voice-ai/server",
+      "name": "@aksamaz/server",
       "version": "0.0.1",
       "dependencies": {
         "@elysiajs/cors": "^1.4.1",
@@ -84,6 +84,10 @@
     },
   },
   "packages": {
+    "@aksamaz/client": ["@aksamaz/client@workspace:client"],
+
+    "@aksamaz/server": ["@aksamaz/server@workspace:server"],
+
     "@babel/runtime": ["@babel/runtime@7.29.7", "", {}, "sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw=="],
 
     "@babel/runtime-corejs3": ["@babel/runtime-corejs3@7.29.2", "", { "dependencies": { "core-js-pure": "^3.48.0" } }, "sha512-Lc94FOD5+0aXhdb0Tdg3RUtqT6yWbI/BbFWvlaSJ3gAb9Ks+99nHRDKADVqC37er4eCB0fHyWT+y+K3QOvJKbw=="],
@@ -437,10 +441,6 @@
     "@vitest/mocker": ["@vitest/mocker@5.0.5", "", { "dependencies": { "@jridgewell/trace-mapping": "0.3.31", "@vitest/spy": "5.0.5", "estree-walker": "^3.0.3", "magic-string": "^1.4.3" }, "peerDependencies": { "msw": "^2.4.9 || ^3.0.0", "vite": "^6.0.0 || ^7.0.0 || ^8.0.0" }, "optionalPeers": ["msw", "vite"] }, "sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg=="],
 
     "@vitest/spy": ["@vitest/spy@5.0.5", "", {}, "sha512-lwJRExuH417257Q5wv9QYugN9IMJkoxcrKrYxGPQkBzl7wlNpTUxD/5yNX4ESKVUIShKPgkGchYPFMWOOk0wzw=="],
-
-    "@voice-ai/client": ["@voice-ai/client@workspace:client"],
-
-    "@voice-ai/server": ["@voice-ai/server@workspace:server"],
 
     "@wearemothership/dicom-character-set": ["@wearemothership/dicom-character-set@1.0.4-opt.1", "", {}, "sha512-stqhnpawYHY2UZKj4RHTF71ab3q3z8S1SO9ToQKjsHQwowUdFVo6YFea93psFux3yqNbRlQjwoCdPjHcD0YQzw=="],
 

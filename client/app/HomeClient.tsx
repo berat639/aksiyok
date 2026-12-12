@@ -211,7 +211,7 @@ export default function Home() {
       .then((config: SessionConfig) => {
         setSessionConfig(config)
         if (config.branding?.title) {
-          document.title = `Voice AI — ${config.branding.title}`
+          document.title = `Aksamaz — ${config.branding.title}`
         }
       })
       .catch(() => {})
