@@ -89,11 +89,17 @@ interface DynamicDataGridPanelProps {
   defaultNewTableModuleRole?: DynamicModuleRole
   allowCreateTable?: boolean
   allowDeleteTable?: boolean
+  allowDeleteRow?: boolean
   allowRenameTable?: boolean
   allowChangeModuleRole?: boolean
   allowCreateRelatedTable?: boolean
+  simpleTableView?: boolean
   lockedColumnIds?: string[]
+  lockedColumnLabel?: string
   externalSearch?: string
+  rowIdFilter?: ReadonlySet<string>
+  renderRowActions?: (row: DynamicRowItem) => React.ReactNode
+  renderRowExtra?: (row: DynamicRowItem, columnCount: number) => React.ReactNode
   selectedTableId: string | null
   canManageSchema: boolean
   refreshToken: number
@@ -114,11 +120,17 @@ export default function DynamicDataGridPanel({
   defaultNewTableModuleRole,
   allowCreateTable = true,
   allowDeleteTable = true,
+  allowDeleteRow = true,
   allowRenameTable = true,
   allowChangeModuleRole = true,
   allowCreateRelatedTable = true,
+  simpleTableView = false,
   lockedColumnIds,
+  lockedColumnLabel,
   externalSearch,
+  rowIdFilter,
+  renderRowActions,
+  renderRowExtra,
   selectedTableId,
   canManageSchema,
   refreshToken,
@@ -224,10 +236,10 @@ export default function DynamicDataGridPanel({
   const hasExpandableRelations = useMemo(
     () =>
       Boolean(
-        activeTable &&
+        !simpleTableView && activeTable &&
           (activeTable.columns.some((c) => c.fieldType === 'relation') || appointmentLinked)
       ),
-    [activeTable, appointmentLinked]
+    [activeTable, appointmentLinked, simpleTableView]
   )
 
   const resetDraftRow = useCallback((tbl: DynamicTableDef | null) => {
@@ -307,16 +319,29 @@ export default function DynamicDataGridPanel({
     }
     setCreatingTable(true)
     try {
-      const created = await createDynamicTableWithPurpose(
-        clean,
-        defaultNewTableModuleRole ? 'detail' : newTablePurpose
-      )
-      if (defaultNewTableModuleRole) {
-        await fetch(`/api/dynamic-tables/module-configs/${created.id}`, {
+      let created: DynamicTableDef
+      if (defaultNewTableModuleRole === 'stock_inventory') {
+        const response = await fetch('/api/dynamic-tables/stock/tables', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: clean }),
+        })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Stok tablosu oluşturulamadı')
+        created = data as DynamicTableDef
+      } else {
+        created = await createDynamicTableWithPurpose(clean, defaultNewTableModuleRole ? 'detail' : newTablePurpose)
+      }
+      if (defaultNewTableModuleRole && defaultNewTableModuleRole !== 'stock_inventory') {
+        const response = await fetch(`/api/dynamic-tables/module-configs/${created.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ moduleRole: defaultNewTableModuleRole, enabled: true }),
-        }).catch(() => {})
+        })
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}))
+          throw new Error(error.error || 'Tablo oluşturuldu ancak modüle bağlanamadı.')
+        }
       }
       toast.success(
         defaultNewTableModuleRole
@@ -700,7 +725,7 @@ export default function DynamicDataGridPanel({
 
     const actionsCol = columnHelper.display({
       id: '__actions__',
-      size: canManageSchema ? 128 : 96,
+      size: renderRowActions ? 240 : canManageSchema ? 128 : 96,
       enableResizing: false,
       enableSorting: false,
       header: () => (
@@ -767,7 +792,8 @@ export default function DynamicDataGridPanel({
         }
 
         return (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: renderRowActions ? 'wrap' : 'nowrap' }}>
+            {!showArchived && renderRowActions?.(item)}
             <button
               type="button"
               onClick={(e) => {
@@ -784,7 +810,7 @@ export default function DynamicDataGridPanel({
               <Edit3 size={12} />
               <span>Düzenle</span>
             </button>
-            {canManageSchema && (
+            {canManageSchema && allowDeleteRow && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -819,9 +845,16 @@ export default function DynamicDataGridPanel({
     onNavigateToRow,
     onChangeFocusedDetailRowId,
     confirmDeleteIds,
+    renderRowActions,
+    showArchived,
+    allowDeleteRow,
   ])
 
   const getRowId = useCallback((row: DynamicRowItem) => row.id, [])
+  const displayedRows = useMemo(
+    () => !showArchived && rowIdFilter ? rows.filter((row) => rowIdFilter.has(row.id)) : rows,
+    [rows, rowIdFilter, showArchived]
+  )
 
   const initialTableState = useMemo(
     () => ({
@@ -837,12 +870,12 @@ export default function DynamicDataGridPanel({
     () => ({
       features: gridFeatures,
       columns,
-      data: rows,
+      data: displayedRows,
       columnResizeMode: 'onChange' as const,
       getRowId,
       initialState: initialTableState,
     }),
-    [columns, rows, getRowId, initialTableState]
+    [columns, displayedRows, getRowId, initialTableState]
   )
 
   const table = useTable(tableOptions)
@@ -857,7 +890,7 @@ export default function DynamicDataGridPanel({
     if ((tableRef.current.state.pagination?.pageIndex || 0) !== 0) {
       tableRef.current.setPageIndex(0)
     }
-  }, [activeTable?.id, showArchived])
+  }, [activeTable?.id, showArchived, rowIdFilter])
 
   const pageRows = table.getRowModel().rows
 
@@ -1046,7 +1079,7 @@ export default function DynamicDataGridPanel({
               type="text"
               value={newTableName}
               onChange={(e) => setNewTableName(e.target.value)}
-              placeholder="Tablo adı (Örn: Müşteriler)…"
+              placeholder={defaultNewTableModuleRole === 'stock_inventory' ? 'Stok tablosu adı…' : 'Tablo adı (Örn: Müşteriler)…'}
               className={depth.input}
               style={{ width: 230, minHeight: 34, fontSize: 13 }}
               autoFocus
@@ -1067,7 +1100,7 @@ export default function DynamicDataGridPanel({
   return (
     <>
       {/* Table Tabs Bar */}
-      <div className={styles.tableTabsBar}>
+      {!simpleTableView && <div className={styles.tableTabsBar}>
         <div className={styles.tableTabsStrip}>
           {tables.map((t) => {
             const active = t.id === activeTable.id
@@ -1181,7 +1214,26 @@ export default function DynamicDataGridPanel({
             </button>
           </div>
         )}
-      </div>
+      </div>}
+
+      {simpleTableView && tables.length > 1 && (
+        <div className={styles.tableTabsBar}>
+          <label>
+            <span>Stok tablosu </span>
+            <select
+              aria-label="Görüntülenen stok tablosu"
+              className={depth.input}
+              value={activeTable.id}
+              onChange={(event) => {
+                onSelectTable(event.target.value)
+                onChangeFocusedDetailRowId(null)
+              }}
+            >
+              {tables.map((table) => <option key={table.id} value={table.id}>{table.name}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
 
       {/* Inline New Table Strip */}
       {allowCreateTable && addingTableInline && canManageSchema && (
@@ -1206,13 +1258,13 @@ export default function DynamicDataGridPanel({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setAddingTableInline(false)
               }}
-              placeholder="Yeni tablo adı (Örn: Müşteriler, Portföy İlanları, Sigorta Teklifleri)…"
+              placeholder={defaultNewTableModuleRole === 'stock_inventory' ? 'Yeni stok tablosu adı…' : 'Yeni tablo adı (Örn: Müşteriler, Portföy İlanları, Sigorta Teklifleri)…'}
               className={depth.input}
               style={{ width: 'min(260px, 100%)', minHeight: 31, fontSize: 12.5 }}
               autoFocus
             />
 
-            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--pc-muted)' }}>
+            {!defaultNewTableModuleRole && <><span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--pc-muted)' }}>
               Başlangıç Şablonu:
             </span>
             {[
@@ -1232,7 +1284,7 @@ export default function DynamicDataGridPanel({
                   <span>{opt.label}</span>
                 </button>
               )
-            })}
+            })}</>}
           </div>
 
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1330,7 +1382,7 @@ export default function DynamicDataGridPanel({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {canManageSchema && (
+          {canManageSchema && !simpleTableView && (
             <button
               type="button"
               onClick={() => {
@@ -1424,7 +1476,7 @@ export default function DynamicDataGridPanel({
       </div>
 
       {/* Inline Human Table Connections Bar */}
-      {openConnectionsBar && canManageSchema && (
+      {openConnectionsBar && canManageSchema && !simpleTableView && (
         <InlineTableConnectionsBar
           activeTable={activeTable}
           allTables={effectiveAllTables}
@@ -1442,10 +1494,12 @@ export default function DynamicDataGridPanel({
           allTables={effectiveAllTables}
           editingColumn={columnComposer.editing}
           allowCreateNewTable={allowCreateRelatedTable}
+          simpleRelations={simpleTableView}
           allowChangePrimaryTitle={!isActiveFinanceTable}
           isSystemLocked={Boolean(
             columnComposer.editing && effectiveLockedColumnIdSet.has(columnComposer.editing.id)
           )}
+          lockedLabel={lockedColumnLabel}
           onClose={() => setColumnComposer({ open: false, editing: null })}
           onSaved={onDataMutated}
         />
@@ -1536,7 +1590,9 @@ export default function DynamicDataGridPanel({
       {/* Main Area: Data Table + Optional Right Detail Card */}
       <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <div ref={viewportRef} className={styles.gridViewport}>
+          {simpleTableView && <div className={styles.simpleScrollHint}>Diğer sütunlar için tabloyu sağa veya sola kaydırın.</div>}
+          <div ref={viewportRef} className={styles.gridViewport} style={simpleTableView ? { containerType: 'inline-size' } : undefined}
+            tabIndex={simpleTableView ? 0 : undefined} aria-label={simpleTableView ? 'Stok tablosu' : undefined}>
             <table className={styles.dataTable}>
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
@@ -1547,8 +1603,13 @@ export default function DynamicDataGridPanel({
                       return (
                         <th
                           key={header.id}
-                          className={styles.thCell}
-                          style={{ width: header.getSize() }}
+                          className={`${styles.thCell} ${simpleTableView && header.column.id === '__actions__' ? styles.simpleActionHeader : ''}`}
+                          style={{
+                            width: header.getSize(),
+                            ...(renderRowActions && !simpleTableView && header.column.id === '__actions__'
+                              ? { position: 'sticky', right: 0, zIndex: 6 }
+                              : {}),
+                          }}
                           onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
                         >
                           <div
@@ -1612,7 +1673,7 @@ export default function DynamicDataGridPanel({
                       colSpan={columns.length}
                       style={{ padding: 32, textAlign: 'center', color: 'var(--pc-muted)', fontSize: 13 }}
                     >
-                      {search.trim() ? (
+                      {search.trim() || (!showArchived && rowIdFilter) ? (
                         'Arama kriterine uygun kayıt bulunamadı.'
                       ) : showArchived ? (
                         'Arşivde kayıt bulunmuyor.'
@@ -1648,13 +1709,20 @@ export default function DynamicDataGridPanel({
                             {row.getVisibleCells().map((cell) => (
                               <td
                                 key={cell.id}
-                                className={styles.tdCell}
-                                style={{ width: cell.column.getSize() }}
+                                className={`${styles.tdCell} ${simpleTableView && cell.column.id === '__actions__' ? styles.simpleActionCell : ''}`}
+                                style={{
+                                  width: cell.column.getSize(),
+                                  ...(renderRowActions && !simpleTableView && cell.column.id === '__actions__'
+                                    ? { position: 'sticky', right: 0, zIndex: 4 }
+                                    : {}),
+                                }}
                               >
                                 <table.FlexRender cell={cell} />
                               </td>
                             ))}
                           </tr>
+
+                          {!showArchived && renderRowExtra?.(row.original, columns.length)}
 
                           {isExpanded && hasExpandableRelations && (
                             <ExpandedLinkedRecordsRow
@@ -1722,7 +1790,7 @@ export default function DynamicDataGridPanel({
             }}
           >
             <span>
-              Toplam <strong>{rows.length}</strong> kayıt
+              Toplam <strong>{displayedRows.length}</strong> kayıt
               {hasExpandableRelations
                 ? ' • Satırların solundaki ok ile bağlı kayıtları açabilirsiniz'
                 : ''}

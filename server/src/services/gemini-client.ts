@@ -34,7 +34,7 @@ export async function ensureClinicGeminiKeyColumns(): Promise<void> {
   }
 }
 
-export const KEY_IN_USE_MESSAGE = 'Bu anahtar başka bir klinikte kullanılıyor. Her klinik kendine ait ayrı bir anahtar kullanmalıdır.'
+export const KEY_IN_USE_MESSAGE = 'Bu anahtar başka bir işletmede kullanılıyor. Her işletme kendine ait ayrı bir anahtar kullanmalıdır.'
 
 /** Anahtarın tam SHA-256 özeti (kimlik karşılaştırması için; anahtarın kendisi değildir). */
 export function fingerprintKey(key: string): string {
@@ -148,7 +148,7 @@ export async function resolveClinicGeminiKey(clinicId?: string): Promise<{
 
   const shared = process.env.GEMINI_API_KEY?.trim()
   if (!shared) {
-    throw new Error('GEMINI_API_KEY tanımlı değil (ne klinik anahtarı ne de sunucu ortam değişkeni bulundu).')
+    throw new Error('GEMINI_API_KEY tanımlı değil (ne işletme anahtarı ne de sunucu ortam değişkeni bulundu).')
   }
   return { apiKey: shared, source: 'shared' }
 }

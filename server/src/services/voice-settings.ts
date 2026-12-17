@@ -104,9 +104,9 @@ export function buildOffTopicPromptRule(
 ): string {
   const strikes = Math.min(5, Math.max(1, Math.round(Number(maxStrikes) || 2)))
   const msg = (closeMessage || DEFAULT_OFF_TOPIC_CLOSE_MESSAGE).trim() || DEFAULT_OFF_TOPIC_CLOSE_MESSAGE
-  const domainWord = isDentalTemplate ? 'klinik veya randevu' : 'işletme veya randevu/hizmet'
+  const domainWord = isDentalTemplate ? 'işletme veya randevu' : 'işletme veya randevu/hizmet'
   const redirectSentence = isDentalTemplate
-    ? 'Bu konuda yardımcı olamıyorum, ancak kliniğimiz veya randevu işlemleriniz konusunda yardımcı olabilirim.'
+    ? 'Bu konuda yardımcı olamıyorum, ancak işletmemiz veya randevu işlemleriniz konusunda yardımcı olabilirim.'
     : 'Bu konuda yardımcı olamıyorum, ancak hizmetlerimiz veya randevu işlemleriniz konusunda yardımcı olabilirim.'
   if (strikes === 1) {
     return `KONU DIŞI OTOMATİK VEDA VE KAPATMA KURALI (SINIR: 1 KEZ): Karşı taraf ${domainWord} dışında alakasız bir konu açar ya da konuyu dağıtırsa sohbeti KESİNLİKLE sürdürme; doğrudan "${msg}" de ve cagriySonlandir aracını çağır.`
@@ -682,7 +682,7 @@ export function validateAssistantChannelsConfig(input: Record<string, unknown>):
     if (wa.offTopicMaxStrikes !== undefined) {
       const n = Number(wa.offTopicMaxStrikes)
       if (!Number.isInteger(n) || n < 1 || n > 5) {
-        fieldErrors['whatsapp.offTopicMaxStrikes'] = 'Klinik dışı mesaj sınırı 1 ile 5 arasında olmalıdır'
+        fieldErrors['whatsapp.offTopicMaxStrikes'] = 'Konu dışı mesaj sınırı 1 ile 5 arasında olmalıdır'
       }
     }
     if (wa.offTopicAction !== undefined && !['reply_only', 'pause_ai'].includes(String(wa.offTopicAction))) {

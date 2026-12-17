@@ -18,6 +18,7 @@ import {
 import { ensureDynamicTablesSchema } from '../dynamic-tables-schema'
 import { getSetting, setSetting } from './settings'
 import { currentBusinessTemplate, currentClinicId, requireClinicId } from '../../tenancy/context'
+import { withGeneratedStockCode } from '../../services/stock-code'
 import type { FlowConditionGroup, FlowConditionRule, FlowEdge, FlowNode } from './flows'
 import {
   cellMatchesParsedUrl,
@@ -91,6 +92,7 @@ export interface DynamicColumnConfig {
   relationDirection?: 'forward' | 'inverse'
   cardinality?: RelationCardinality
   allowMultiple?: boolean
+  autoStockCode?: boolean
 }
 
 export const ALLOWED_FIELD_TYPES: readonly DynamicFieldType[] = [
@@ -365,6 +367,7 @@ export function inferModuleMappingForTable(
   if (role === 'stock_inventory') {
     const minCol = findCol(/(kritik|eşik|esik|min|asgari)/i, ['number'])
     const qtyCol =
+      findCol(/sevkedilebilir[ _]stok/, ['number']) ??
       columns.find(
         (c) =>
           c.fieldType === 'number' &&
@@ -387,7 +390,7 @@ export function inferModuleMappingForTable(
         findCol(/(skt|son kullanma|miad|geçerlilik|gecerlilik|yenileme)/i, ['date']) ??
         columns.find((c) => c.fieldType === 'date')?.id ??
         null,
-      notesColumnId: findCol(/(not|açıklama|aciklama|tedarikçi|tedarikci|marka|raf)/i, ['text']),
+      notesColumnId: findCol(/(not|açıklama|aciklama|tedarikçi|tedarikci|marka|raf)/i, ['text'], primaryTitleIds),
     }
   }
 
@@ -794,6 +797,27 @@ export interface InitialColumnInput {
   config?: DynamicColumnConfig
 }
 
+export async function ensureStockCodeColumn(tableId: string): Promise<boolean> {
+  const clinicId = requireClinicId()
+  const columns = await db.select().from(dynamicColumns)
+    .where(and(eq(dynamicColumns.clinicId, clinicId), eq(dynamicColumns.tableId, tableId)))
+  const existing = columns.find((column) => (column.config as DynamicColumnConfig)?.autoStockCode === true)
+    ?? columns.find((column) => column.slug === 'stok_kodu' || column.slug === 'stock_code')
+  if (existing) {
+    if (existing.fieldType !== 'text') throw new Error('Stok kodu sütunu metin türünde olmalıdır.')
+    if ((existing.config as DynamicColumnConfig).autoStockCode) return false
+    await db.update(dynamicColumns)
+      .set({ config: sql`${dynamicColumns.config} || '{"autoStockCode":true}'::jsonb` })
+      .where(and(eq(dynamicColumns.id, existing.id), eq(dynamicColumns.clinicId, clinicId)))
+    return true
+  }
+  await db.insert(dynamicColumns).values({
+    clinicId, tableId, name: 'Stok Kodu', slug: 'stok_kodu', fieldType: 'text',
+    isUnique: true, width: 200, sortOrder: columns.length, config: { autoStockCode: true },
+  }).onConflictDoNothing({ target: [dynamicColumns.tableId, dynamicColumns.slug] })
+  return true
+}
+
 export async function createDynamicTable(input: {
   name: string
   icon?: string
@@ -803,6 +827,7 @@ export async function createDynamicTable(input: {
   canvasX?: number
   canvasY?: number
   initialColumns?: InitialColumnInput[]
+  stockInventory?: boolean
 }) {
   await ensureDynamicTablesSchema()
   const clinicId = requireClinicId()
@@ -822,74 +847,88 @@ export async function createDynamicTable(input: {
   const defaultX = input.canvasX !== undefined ? Math.round(input.canvasX) : 60 + (nextOrder % 3) * 320
   const defaultY = input.canvasY !== undefined ? Math.round(input.canvasY) : 70 + Math.floor(nextOrder / 3) * 260
 
-  const [createdTable] = await db
-    .insert(dynamicTables)
-    .values({
-      clinicId,
-      name: cleanName,
-      slug,
-      icon: input.icon || 'table',
-      color: input.color || '#0284c7',
-      description: input.description?.trim() || null,
-      origin: safeOrigin,
-      canvasX: defaultX,
-      canvasY: defaultY,
-      sortOrder: nextOrder,
-    })
-    .returning()
-
-  if (!createdTable) throw new Error('Tablo oluşturulamadı')
-
-  const colsToCreate: InitialColumnInput[] =
-    Array.isArray(input.initialColumns) && input.initialColumns.length > 0
-      ? input.initialColumns
-      : [{ name: 'Ad / Başlık', fieldType: 'text', isPrimaryTitle: true, isRequired: true, width: 210 }]
-
-  let hasPrimary = colsToCreate.some((c) => c.isPrimaryTitle && c.fieldType !== 'relation')
-  const usedSlugs = new Set<string>()
-  const createdColumns = []
-
-  for (let i = 0; i < colsToCreate.length; i++) {
-    const col = colsToCreate[i]!
-    const colType = ALLOWED_FIELD_TYPES.includes(col.fieldType) && col.fieldType !== 'relation' ? col.fieldType : 'text'
-    const baseSlug = slugifyTr(col.name, `sutun_${i + 1}`)
-    let finalSlug = baseSlug
-    let suffix = 2
-    while (usedSlugs.has(finalSlug)) {
-      finalSlug = `${baseSlug}_${suffix++}`
-    }
-    usedSlugs.add(finalSlug)
-
-    const isPrimary = !hasPrimary && i === 0 ? true : Boolean(col.isPrimaryTitle)
-    if (isPrimary) hasPrimary = true
-
-    const [inserted] = await db
-      .insert(dynamicColumns)
+  return db.transaction(async (tx) => {
+    const [createdTable] = await tx
+      .insert(dynamicTables)
       .values({
         clinicId,
-        tableId: createdTable.id,
-        name: String(col.name || '').trim() || `Sütun ${i + 1}`,
-        slug: finalSlug,
-        fieldType: colType,
-        isPrimaryTitle: isPrimary,
-        isRequired: isPrimary ? true : Boolean(col.isRequired),
-        isUnique: Boolean(col.isUnique),
-        showInTable: col.showInTable !== false,
-        width: col.width && col.width >= 80 ? Math.round(col.width) : 180,
-        sortOrder: i,
-        config: col.config ?? {},
+        name: cleanName,
+        slug,
+        icon: input.icon || 'table',
+        color: input.color || '#0284c7',
+        description: input.description?.trim() || null,
+        origin: safeOrigin,
+        canvasX: defaultX,
+        canvasY: defaultY,
+        sortOrder: nextOrder,
       })
       .returning()
 
-    if (inserted) createdColumns.push(inserted)
-  }
+    if (!createdTable) throw new Error('Tablo oluşturulamadı')
 
-  return {
-    ...createdTable,
-    columns: createdColumns,
-    rowCount: 0,
-    archivedRowCount: 0,
-  }
+    const colsToCreate: InitialColumnInput[] =
+      Array.isArray(input.initialColumns) && input.initialColumns.length > 0
+        ? input.initialColumns
+        : [{ name: 'Ad / Başlık', fieldType: 'text', isPrimaryTitle: true, isRequired: true, width: 210 }]
+
+    let hasPrimary = colsToCreate.some((c) => c.isPrimaryTitle && c.fieldType !== 'relation')
+    const usedSlugs = new Set<string>()
+    const createdColumns = []
+
+    for (let i = 0; i < colsToCreate.length; i++) {
+      const col = colsToCreate[i]!
+      const colType = ALLOWED_FIELD_TYPES.includes(col.fieldType) && col.fieldType !== 'relation' ? col.fieldType : 'text'
+      const baseSlug = slugifyTr(col.name, `sutun_${i + 1}`)
+      let finalSlug = baseSlug
+      let suffix = 2
+      while (usedSlugs.has(finalSlug)) {
+        finalSlug = `${baseSlug}_${suffix++}`
+      }
+      usedSlugs.add(finalSlug)
+
+      const isPrimary = !hasPrimary && i === 0 ? true : Boolean(col.isPrimaryTitle)
+      if (isPrimary) hasPrimary = true
+
+      const [inserted] = await tx
+        .insert(dynamicColumns)
+        .values({
+          clinicId,
+          tableId: createdTable.id,
+          name: String(col.name || '').trim() || `Sütun ${i + 1}`,
+          slug: finalSlug,
+          fieldType: colType,
+          isPrimaryTitle: isPrimary,
+          isRequired: isPrimary ? true : Boolean(col.isRequired),
+          isUnique: Boolean(col.isUnique),
+          showInTable: col.showInTable !== false,
+          width: col.width && col.width >= 80 ? Math.round(col.width) : 180,
+          sortOrder: i,
+          config: col.config ?? {},
+        })
+        .returning()
+
+      if (inserted) createdColumns.push(inserted)
+    }
+
+    if (input.stockInventory) {
+      const mapping = inferModuleMappingForTable('stock_inventory', createdColumns)
+      if (!mapping.quantityColumnId) throw new Error('Stok miktarı sütunu oluşturulamadı.')
+      await tx.insert(dynamicModuleConfigs).values({
+        clinicId,
+        tableId: createdTable.id,
+        moduleRole: 'stock_inventory',
+        enabled: true,
+        mapping,
+        updatedAt: new Date(),
+      })
+    }
+    return {
+      ...createdTable,
+      columns: createdColumns,
+      rowCount: 0,
+      archivedRowCount: 0,
+    }
+  })
 }
 
 export async function updateDynamicTable(
@@ -1231,6 +1270,16 @@ export async function createDynamicColumn(
   return created
 }
 
+async function stockModuleForSchemaEdit(tableId: string) {
+  const { resolveEffectiveModuleTables } = await import('../../services/dynamic-finance-stock')
+  const { resolved } = await resolveEffectiveModuleTables()
+  const stock = resolved.find((entry) => entry.table.id === tableId && entry.moduleRole === 'stock_inventory')
+  if (stock?.isAutoDetected) {
+    await upsertModuleConfig({ tableId, moduleRole: 'stock_inventory', enabled: true, mapping: stock.mapping })
+  }
+  return stock
+}
+
 export async function updateDynamicColumn(
   columnId: string,
   patch: {
@@ -1255,6 +1304,7 @@ export async function updateDynamicColumn(
     .limit(1)
   if (!existing) throw new Error('Sütun bulunamadı')
 
+  const stockModule = await stockModuleForSchemaEdit(existing.tableId)
   const [modCfg] = await db
     .select()
     .from(dynamicModuleConfigs)
@@ -1295,6 +1345,11 @@ export async function updateDynamicColumn(
         throw new Error('Standart finans seçim sütununun seçenek listesi boş bırakılamaz.')
       }
     }
+  }
+
+  if (patch.fieldType !== undefined && patch.fieldType !== existing.fieldType
+    && stockModule?.mapping.quantityColumnId === existing.id) {
+    throw new Error('Stok miktarı sütununun türü değiştirilemez.')
   }
 
   const updateData: Record<string, unknown> = {}
@@ -1356,6 +1411,7 @@ export async function deleteDynamicColumn(columnId: string) {
     .limit(1)
   if (!col) throw new Error('Sütun bulunamadı')
 
+  const stockModule = await stockModuleForSchemaEdit(col.tableId)
   const [modCfg] = await db
     .select()
     .from(dynamicModuleConfigs)
@@ -1385,6 +1441,10 @@ export async function deleteDynamicColumn(columnId: string) {
     }
   }
 
+  if (stockModule?.mapping.quantityColumnId === col.id) {
+    throw new Error('Stok takibi için miktar sütunu silinemez. Adını düzenleyebilirsiniz.')
+  }
+
   if (col.fieldType === 'relation') {
     const cfg = (col.config || {}) as DynamicColumnConfig
     if (cfg.relationId && isValidUuid(cfg.relationId)) {
@@ -1409,9 +1469,18 @@ export async function deleteDynamicColumn(columnId: string) {
     throw new Error('Tablonun tek ana başlık sütunu silinemez. Önce başka bir veri sütunu ekleyin.')
   }
 
-  await db
-    .delete(dynamicColumns)
-    .where(and(eq(dynamicColumns.id, columnId), eq(dynamicColumns.clinicId, clinicId)))
+  await db.transaction(async (tx) => {
+    if (stockModule && modCfg) {
+      const mapping = { ...((modCfg.mapping ?? {}) as Record<string, unknown>) }
+      for (const [key, value] of Object.entries(stockModule.mapping)) {
+        if (value === columnId) mapping[key] = null
+      }
+      await tx.update(dynamicModuleConfigs).set({ mapping, updatedAt: new Date() })
+        .where(and(eq(dynamicModuleConfigs.clinicId, clinicId), eq(dynamicModuleConfigs.tableId, col.tableId)))
+    }
+    await tx.delete(dynamicColumns)
+      .where(and(eq(dynamicColumns.id, columnId), eq(dynamicColumns.clinicId, clinicId)))
+  })
 
   if (col.isPrimaryTitle && siblingNonRelation[0]) {
     await db
@@ -1834,6 +1903,18 @@ export async function upsertModuleConfig(input: {
       }
       if (v === null || v === '') merged[k] = null
       else if (typeof v === 'string' && validColIds.has(v)) merged[k] = v
+    }
+  }
+
+  if (input.moduleRole === 'stock_inventory' && existing && existing.enabled
+    && existing.moduleRole === 'stock_inventory') {
+    const savedQuantity = existingMap.quantityColumnId
+    const currentQuantity = typeof savedQuantity === 'string' && validColIds.has(savedQuantity)
+      ? savedQuantity
+      : savedQuantity === null ? null : inferred.quantityColumnId
+    if (currentQuantity && (!merged.quantityColumnId
+      || !cols.some((column) => column.id === merged.quantityColumnId && column.fieldType === 'number'))) {
+      throw new Error('Stok takibi için sayısal bir miktar sütunu seçilmelidir.')
     }
   }
 
@@ -2584,7 +2665,7 @@ export async function createDynamicRow(
     clinicId,
     tableId,
     cols,
-    input.values || {}
+    withGeneratedStockCode(cols, input.values || {})
   )
   const preparedValues = financeMod
     ? reconcileFinanceRowValues(
@@ -2778,7 +2859,7 @@ export async function bulkImportDynamicRows(
   for (let i = 0; i < rawRows.length; i++) {
     const item = rawRows[i]!
     try {
-      const validated = await validateAndPrepareValues(clinicId, tableId, cols, item.values || {})
+      const validated = await validateAndPrepareValues(clinicId, tableId, cols, withGeneratedStockCode(cols, item.values || {}))
       const prepared = financeMod
         ? reconcileFinanceRowValues(financeMod.role, cols, financeMod.mapping, validated, item.values || {})
         : validated
@@ -3894,6 +3975,42 @@ export interface SectorFinanceStockSeedSpec {
   movementTableName?: string
 }
 
+export const GENERAL_STOCK_CATEGORIES: SelectOptionItem[] = [
+  { id: 'ana_urun', label: 'Ana Kalem / Yedek Parça', color: '#2563eb' },
+  { id: 'sarf', label: 'Sarf Malzeme', color: '#0284c7' },
+  { id: 'ofis_ekipman', label: 'Ofis & Saha Malzemesi', color: '#15803d' },
+]
+
+function stockInventoryColumns(categories: SelectOptionItem[], units?: SelectOptionItem[]): InitialColumnInput[] {
+  const unitOptions = units ?? [
+    { id: 'adet', label: 'Adet', color: '#0284c7' },
+    { id: 'paket', label: 'Paket', color: '#2563eb' },
+    { id: 'kutu', label: 'Kutu', color: '#0d9488' },
+    { id: 'set', label: 'Set', color: '#15803d' },
+  ]
+  return [
+    { name: 'Kalem / Ürün Adı', fieldType: 'text', isPrimaryTitle: true, isRequired: true, width: 220 },
+    { name: 'Kategori', fieldType: 'select', width: 165, config: { options: categories } },
+    { name: 'Birim', fieldType: 'select', width: 115, config: { options: unitOptions } },
+    { name: 'Mevcut Stok', fieldType: 'number', width: 130 },
+    { name: 'Kritik Eşik', fieldType: 'number', width: 125 },
+    { name: 'Birim Maliyet (₺)', fieldType: 'currency', width: 150, config: { currencySymbol: '₺' } },
+    { name: 'Son Kullanma / Kontrol Tarihi', fieldType: 'date', width: 175 },
+    { name: 'Tedarikçi / Açıklama', fieldType: 'text', width: 220 },
+    { name: 'Stok Kodu', fieldType: 'text', isUnique: true, width: 200, config: { autoStockCode: true } },
+  ]
+}
+
+export async function createStockInventoryTable(name: string) {
+  return createDynamicTable({
+    name,
+    icon: 'box',
+    color: '#0d9488',
+    initialColumns: stockInventoryColumns(GENERAL_STOCK_CATEGORIES),
+    stockInventory: true,
+  })
+}
+
 export async function seedSectorFinanceAndStockTables(spec: SectorFinanceStockSeedSpec) {
   const includeFinance = spec.includeFinance !== false
   const includeStock = spec.includeStock !== false
@@ -3905,12 +4022,6 @@ export async function seedSectorFinanceAndStockTables(spec: SectorFinanceStockSe
 
   // 1) Stock Inventory Table (if requested and not already provided)
   if (includeStock && !inventoryTableId && spec.inventory) {
-    const unitOptions: SelectOptionItem[] = spec.inventory.units ?? [
-      { id: 'adet', label: 'Adet', color: '#0284c7' },
-      { id: 'paket', label: 'Paket', color: '#2563eb' },
-      { id: 'kutu', label: 'Kutu', color: '#0d9488' },
-      { id: 'set', label: 'Set', color: '#15803d' },
-    ]
     const inv = await createDynamicTable({
       name: spec.inventory.tableName,
       icon: 'box',
@@ -3918,16 +4029,7 @@ export async function seedSectorFinanceAndStockTables(spec: SectorFinanceStockSe
       origin: 'template',
       canvasX: baseX,
       canvasY: baseY + 560,
-      initialColumns: [
-        { name: 'Kalem / Ürün Adı', fieldType: 'text', isPrimaryTitle: true, isRequired: true, width: 220 },
-        { name: 'Kategori', fieldType: 'select', width: 165, config: { options: spec.inventory.categories } },
-        { name: 'Birim', fieldType: 'select', width: 115, config: { options: unitOptions } },
-        { name: 'Mevcut Stok', fieldType: 'number', width: 130 },
-        { name: 'Kritik Eşik', fieldType: 'number', width: 125 },
-        { name: 'Birim Maliyet (₺)', fieldType: 'currency', width: 150, config: { currencySymbol: '₺' } },
-        { name: 'Son Kullanma / Kontrol Tarihi', fieldType: 'date', width: 175 },
-        { name: 'Tedarikçi / Açıklama', fieldType: 'text', width: 220 },
-      ],
+      initialColumns: stockInventoryColumns(spec.inventory.categories, spec.inventory.units),
     })
     inventoryTableId = inv.id
     const cName = inv.columns[0]?.id
@@ -6052,7 +6154,7 @@ async function applyStarterBlueprintInternal(blueprint: StarterBlueprintKey) {
           ],
         },
         expense: {
-          tableName: 'Klinik Giderleri',
+          tableName: 'İşletme Giderleri',
           categories: [
             { id: 'malzeme_alim', label: 'Medikal & Sarf Malzeme', color: '#0284c7' },
             { id: 'laboratuvar', label: 'Protez Laboratuvar Ödemesi', color: '#2563eb' },
@@ -7255,10 +7357,28 @@ async function findFirstMatchingRowByColumnSQL(params: {
   col: typeof dynamicColumns.$inferSelect
   tCols: Array<typeof dynamicColumns.$inferSelect>
   candidateStr: string
+  requireUnique?: boolean
+  stockSearchColumns?: Array<typeof dynamicColumns.$inferSelect>
 }): Promise<typeof dynamicRows.$inferSelect | undefined> {
-  const { clinicId, table, col, tCols, candidateStr } = params
+  const { clinicId, table, col, tCols, candidateStr, requireUnique, stockSearchColumns } = params
   const trimmed = candidateStr.trim()
   if (!trimmed) return undefined
+
+  if (stockSearchColumns?.length) {
+    const predicates = stockSearchColumns
+      .map(column => buildColumnTextOrOptionSqlCondition({ clinicId, col: column, term: trimmed, exact: true }))
+      .filter((predicate): predicate is NonNullable<typeof predicate> => Boolean(predicate))
+    if (predicates.length !== stockSearchColumns.length) return undefined
+    const candidates = await db.select().from(dynamicRows).where(and(
+      eq(dynamicRows.clinicId, clinicId),
+      eq(dynamicRows.tableId, table.id),
+      eq(dynamicRows.isArchived, false),
+      or(...predicates),
+    )).limit(25)
+    if (candidates.length === 25) return undefined
+    const matches = candidates.filter(row => stockSearchColumns.some(column => cellMatchesSearch(row, column, trimmed)))
+    return matches.length === 1 ? matches[0] : undefined
+  }
 
   let sqlPred: ReturnType<typeof sql> | ReturnType<typeof or> | null | undefined = null
   const queryUrl = parseUrlLookupParts(trimmed)
@@ -7283,7 +7403,7 @@ async function findFirstMatchingRowByColumnSQL(params: {
       clinicId,
       col,
       term: trimmed,
-      exact: col.fieldType !== 'text',
+      exact: requireUnique || col.fieldType !== 'text',
     })
   }
 
@@ -7313,7 +7433,9 @@ async function findFirstMatchingRowByColumnSQL(params: {
         )
       : new Map<string, Record<string, string[]>>()
 
-  return candidates.find(row => cellMatchesSearch(row, col, trimmed, linkedMap.get(row.id)?.[col.id]))
+  if (requireUnique && candidates.length === 25) return undefined
+  const matches = candidates.filter(row => cellMatchesSearch(row, col, trimmed, linkedMap.get(row.id)?.[col.id]))
+  return requireUnique && matches.length !== 1 ? undefined : matches[0]
 }
 
 function cellMatchesSearch(
@@ -7363,7 +7485,13 @@ export async function hydrateDynamicConditionLookups(params: {
   fields: Record<string, unknown>
 }): Promise<Record<string, unknown>> {
   const { clinicId, node, fields } = params
-  if (!clinicId || clinicId === 'memory' || node.type !== 'CONDITION') return {}
+  const unavailable: Record<string, unknown> = {}
+  const configuredLookup = Boolean(node.data.stockLookup || node.data.dynamicLookup)
+  if (configuredLookup) {
+    if (node.data.conditionField) unavailable[`_exists__${node.data.conditionField}`] = 'false'
+    if (node.data.sourceColumnId) unavailable[`_col_exists__${node.data.sourceColumnId}`] = 'false'
+  }
+  if (!clinicId || clinicId === 'memory' || node.type !== 'CONDITION') return unavailable
 
   const rules = collectConditionLeafRules(node)
   const relevantRules = rules.filter(r => {
@@ -7381,7 +7509,7 @@ export async function hydrateDynamicConditionLookups(params: {
       db.select().from(dynamicTables).where(eq(dynamicTables.clinicId, clinicId)),
       db.select().from(dynamicColumns).where(eq(dynamicColumns.clinicId, clinicId)).orderBy(asc(dynamicColumns.sortOrder)),
     ])
-    if (tables.length === 0) return {}
+    if (tables.length === 0) return unavailable
 
     const colsByTable = new Map<string, Array<typeof dynamicColumns.$inferSelect>>()
     for (const c of cols) {
@@ -7484,7 +7612,7 @@ export async function hydrateDynamicConditionLookups(params: {
       let targetCol = targetTable
         ? (colsByTable.get(targetTable.id) ?? []).find(c => c.id === rule.sourceColumnId)
         : undefined
-      if (!targetTable || !targetCol) {
+      if ((!targetTable || !targetCol) && !configuredLookup) {
         for (const t of tables) {
           const tCols = colsByTable.get(t.id) ?? []
           const foundCol = tCols.find(c => buildFlowDynamicFieldKey(t.slug || t.name, c.slug || c.name) === field)
@@ -7527,12 +7655,30 @@ export async function hydrateDynamicConditionLookups(params: {
       }
 
       const tCols = colsByTable.get(targetTable.id) ?? []
+      if (node.data.stockLookup && !tCols.some(c => c.id === node.data.stockQuantityColumnId && c.fieldType === 'number')) {
+        if (field) patch[`_exists__${field}`] = 'false'
+        patch[`_col_exists__${targetCol.id}`] = 'false'
+        continue
+      }
+      const searchIds = node.data.dynamicLookup?.searchColumnIds || node.data.stockSearchColumnIds
+      const lookupColumns = searchIds?.map(id => tCols.find(c => c.id === id && c.fieldType === 'text'))
+      const resultIds = node.data.dynamicLookup?.resultColumnIds
+      if (configuredLookup && (
+        (searchIds && (!lookupColumns?.length || lookupColumns.some(c => !c) || !lookupColumns.some(c => c?.id === targetCol.id))) ||
+        (resultIds && (!resultIds.length || resultIds.some(id => !tCols.some(c => c.id === id))))
+      )) {
+        if (field) patch[`_exists__${field}`] = 'false'
+        patch[`_col_exists__${targetCol.id}`] = 'false'
+        continue
+      }
       const matchedRow = await findFirstMatchingRowByColumnSQL({
         clinicId,
         table: targetTable,
         col: targetCol,
         tCols,
         candidateStr,
+        requireUnique: configuredLookup,
+        stockSearchColumns: configuredLookup ? lookupColumns?.filter((c): c is typeof dynamicColumns.$inferSelect => Boolean(c)) : undefined,
       })
 
       const matchFlag = matchedRow ? 'true' : 'false'
@@ -7547,9 +7693,18 @@ export async function hydrateDynamicConditionLookups(params: {
           row: matchedRow,
           linkedTitlesByRowAndCol: rowLinked,
         })
-        for (const [k, v] of Object.entries(fieldPatch)) {
-          if (curFields[k] === undefined && patch[k] === undefined) {
-            patch[k] = v
+        if (configuredLookup) {
+          for (const column of tCols.filter(c => resultIds ? resultIds.includes(c.id) : c.id === targetCol.id || c.id === node.data.stockQuantityColumnId || node.data.stockSearchColumnIds?.includes(c.id))) {
+            const key = buildFlowDynamicFieldKey(targetTable.slug || targetTable.name, column.slug || column.name)
+            const columnKey = `_col__${column.id}`
+            patch[key] = fieldPatch[key] ?? ''
+            patch[columnKey] = fieldPatch[columnKey] ?? ''
+          }
+        } else {
+          for (const [k, v] of Object.entries(fieldPatch)) {
+            if (curFields[k] === undefined && patch[k] === undefined) {
+              patch[k] = v
+            }
           }
         }
       }
@@ -7558,7 +7713,7 @@ export async function hydrateDynamicConditionLookups(params: {
     return patch
   } catch (err) {
     console.warn('[hydrateDynamicConditionLookups] Dinamik koşul sorgusu atlandı:', err)
-    return {}
+    return unavailable
   }
 }
 
@@ -8699,7 +8854,8 @@ export async function saveFlowDynamicRecord(params: {
         }
       }
 
-      const computedTitle = computeDisplayTitle(tCols, preparedValues)
+      const finalValues = existingRow ? preparedValues : withGeneratedStockCode(tCols, preparedValues)
+      const computedTitle = computeDisplayTitle(tCols, finalValues)
       const displayTitle =
         existingRow &&
         existingRow.displayTitle &&
@@ -8712,7 +8868,7 @@ export async function saveFlowDynamicRecord(params: {
         await db
           .update(dynamicRows)
           .set({
-            values: preparedValues,
+            values: finalValues,
             displayTitle,
             updatedAt: new Date(),
           })
@@ -8726,7 +8882,7 @@ export async function saveFlowDynamicRecord(params: {
             clinicId,
             tableId: table.id,
             displayTitle,
-            values: preparedValues,
+            values: finalValues,
             isArchived: false,
           })
           .returning({ id: dynamicRows.id })

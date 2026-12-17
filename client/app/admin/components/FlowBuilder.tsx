@@ -107,6 +107,13 @@ interface FieldData extends BaseNodeTransient {
   sourceColumnSlug?: string
   sourceColumnName?: string
   sourceColumnType?: DynamicFieldType
+  stockQuery?: boolean
+  stockResponses?: {
+    available: string
+    empty: string
+    unknown: string
+    notFound: string
+  }
 }
 
 interface ConditionRuleItem {
@@ -150,6 +157,7 @@ interface ConditionData extends BaseNodeTransient {
     | 'intent'
   conditionValue: string
   conditionValueTo?: string
+  dynamicLookup?: { searchColumnIds: string[]; resultColumnIds: string[] }
   conditionLogic?: 'AND' | 'OR'
   rules?: ConditionRuleItem[]
   sourceTableId?: string
@@ -188,6 +196,12 @@ interface EndData extends BaseNodeTransient {
   [key: string]: unknown
   label: string
   message?: string
+  stockResponses?: {
+    available: string
+    empty: string
+    unknown: string
+    notFound: string
+  }
 }
 
 // ── Fallback Labels for Legacy / Unbound Field Keys ──────────────────────────
@@ -1940,7 +1954,7 @@ function WhatsAppLocationAddressPicker({
         if (data.locationUrl && data.locationUrl !== payload.locationUrl) {
           updateSelectedNode({ locationUrl: data.locationUrl })
         }
-        setSaveNotice('Klinik konumu kaydedildi.')
+        setSaveNotice('İşletme konumu kaydedildi.')
         setTimeout(() => setSaveNotice(''), 3500)
       }
     } catch {
@@ -2235,7 +2249,7 @@ function WhatsAppLocationAddressPicker({
           }}
         >
           <iframe
-            title="Seçilen Klinik Konumu Harita Önizlemesi"
+            title="Seçilen İşletme Konumu Harita Önizlemesi"
             width="100%"
             height="140"
             style={{ border: 0, display: 'block' }}
@@ -2350,12 +2364,15 @@ function ConditionNode({ id, data, selected }: { id: string; data: ConditionData
       : data.sourceTableName && data.sourceColumnName
       ? formatDynamicColumnDisplayLabel(String(data.sourceTableName), String(data.sourceColumnName))
       : ''
-  const humanLabel = ruleCount > 1
+  const humanLabel = data.dynamicLookup
+    ? data.label || 'Kayıt bulundu mu?'
+    : ruleCount > 1
     ? `${ruleCount} koşul birlikte`
     : data.conditionField === 'user_intent'
     ? 'Arayan kişinin isteği'
     : dynamicTitle || data.conditionFieldLabel || data._fieldLabels?.[data.conditionField] || glossaryField || legacyLabel || data.conditionField || 'Koşul seçilmedi'
   const summaryText = useMemo(() => {
+    if (data.dynamicLookup) return 'Aranan bilgi tabloda kayıtlıysa'
     if (!data.conditionField && !(Array.isArray(data.rules) && data.rules.length)) return 'Koşul seçilmedi'
     return `Eğer ${describeCondition(data, data._fieldLabels || {})}`
   }, [data])
@@ -2625,6 +2642,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
   const [dynamicTables, setDynamicTables] = useState<DynamicTableDef[]>([])
   const [appointmentConfigs, setAppointmentConfigs] = useState<DynamicAppointmentConfigDef[]>([])
   const [moduleConfigs, setModuleConfigs] = useState<FlowModuleConfigHint[]>([])
+  const [stockConfigs, setStockConfigs] = useState<FlowModuleConfigHint[]>([])
   const [relationTitlesByTableId, setRelationTitlesByTableId] = useState<Record<string, string[]>>({})
   const [dynamicTablesLoading, setDynamicTablesLoading] = useState(true)
   const [serverIssues, setServerIssues] = useState<FlowIssue[]>([])
@@ -2707,6 +2725,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
         const fetchedTables: DynamicTableDef[] = data.tables
         setAppointmentConfigs(Array.isArray(data.appointmentConfigs) ? data.appointmentConfigs : [])
         setModuleConfigs(Array.isArray(data.moduleConfigs) ? data.moduleConfigs : [])
+        setStockConfigs(Array.isArray(data.effectiveStockTables) ? data.effectiveStockTables : Array.isArray(data.moduleConfigs) ? data.moduleConfigs : [])
 
         const targetTableIds = Array.from(
           new Set(
@@ -2889,8 +2908,8 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     [dynamicTables, appointmentConfigs, moduleConfigs],
   )
   const templateOptions = useMemo(
-    () => getDynamicTemplateOptions(clinicProfile, dynamicTables, direction),
-    [clinicProfile, dynamicTables, direction],
+    () => getDynamicTemplateOptions(clinicProfile, dynamicTables, direction, stockConfigs),
+    [clinicProfile, dynamicTables, direction, stockConfigs],
   )
 
   useEffect(() => {
@@ -3050,7 +3069,13 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     const labelText = matchingOpt?.label || `${clinicProfile.primaryTable?.name || clinicProfile.entitySingular} Dinamik Akış Şablonu`
     if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(`${labelText} şablonunu yüklemek mevcut akışınızı değiştirecektir. Onaylıyor musunuz?`)) return
 
-    const built = buildDynamicSampleFlow(selectedPreset, dynamicTables, clinicProfile, relationTitlesByTableId)
+    let built: ReturnType<typeof buildDynamicSampleFlow>
+    try {
+      built = buildDynamicSampleFlow(selectedPreset, dynamicTables, clinicProfile, relationTitlesByTableId, stockConfigs)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Şablon yüklenemedi.')
+      return
+    }
     const sampleNodes = built.nodes as Node[]
     const sampleEdges = decorateEdges(built.edges as Edge[], sampleNodes)
 
@@ -3523,6 +3548,14 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
       if (node.type === 'conditionNode') {
         const field = String(d.conditionField || '')
         const expected = String(d.conditionValue || '').trim()
+        if (d.stockLookup || d.dynamicLookup) {
+          newLogs.push({ role: 'system', text: 'Stok sorgulaması test edilemiyor. Sunucu bağlantısını kontrol edin.' })
+          setSimCurrentNodeId(node.id)
+          setSimVisitedNodeIds(nextVisitedNodes)
+          setSimVisitedEdgeIds(nextVisitedEdges)
+          setSimLog(prev => [...prev, ...newLogs])
+          return
+        }
 
         // If user_intent and not yet answered, pause at condition node so user can pick Evet/Hayır or type phrase
         if ((field === 'user_intent' || d.operator === 'intent') && currentFields['user_intent'] === undefined) {
@@ -4528,7 +4561,17 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                           style={inputStyle}
                         />
                       </div>
-                      <div>
+                      {d.stockResponses ? ([
+                        ['available', 'Stok mevcutsa'],
+                        ['empty', 'Stok tükenmişse'],
+                        ['unknown', 'Miktar bilinmiyorsa'],
+                        ['notFound', 'Ürün doğrulanamıyorsa'],
+                      ] as const).map(([key, title]) => (
+                        <div key={key}>
+                          <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>{title}</label>
+                          <textarea value={d.stockResponses?.[key] || ''} onChange={e => updateSelectedNode({ stockResponses: { ...d.stockResponses, [key]: e.target.value } })} rows={3} style={{ ...inputStyle, resize: 'vertical' }} />
+                        </div>
+                      )) : <div>
                         <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>
                           Özel Kapanış Cümlesi (Opsiyonel)
                         </label>
@@ -4539,7 +4582,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                           rows={3}
                           style={{ ...inputStyle, resize: 'vertical' }}
                         />
-                      </div>
+                      </div>}
                     </div>
                   )
                 })()}
@@ -4547,6 +4590,35 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                 {/* FieldNode Inspector */}
                 {selectedNode?.type === 'fieldNode' && (() => {
                   const d = selectedNode.data as FieldData
+                  if (d.stockQuery) {
+                    return (
+                      <div>
+                        <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>Sorulacak soru</label>
+                        <textarea value={d.description || ''} onChange={e => updateSelectedNode({ description: e.target.value })} rows={3} style={{ ...inputStyle, resize: 'vertical' }} />
+                      </div>
+                    )
+                  }
+                  if (d.stockResponses) {
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                        <div>
+                          <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>Başka ürün sorusu</label>
+                          <textarea value={d.description || ''} onChange={e => updateSelectedNode({ description: e.target.value })} rows={2} style={{ ...inputStyle, resize: 'vertical' }} />
+                        </div>
+                        {([
+                          ['available', 'Stok mevcutsa'],
+                          ['empty', 'Stok tükenmişse'],
+                          ['unknown', 'Miktar bilinmiyorsa'],
+                          ['notFound', 'Ürün doğrulanamıyorsa'],
+                        ] as const).map(([key, title]) => (
+                          <div key={key}>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>{title}</label>
+                            <textarea value={d.stockResponses?.[key] || ''} onChange={e => updateSelectedNode({ stockResponses: { ...d.stockResponses, [key]: e.target.value } })} rows={3} style={{ ...inputStyle, resize: 'vertical' }} />
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  }
                   const selectableFieldTables = getSelectableFlowTables(dynamicTables, true)
                   const resolvedDyn = resolveDynamicColumnMeta(d.fieldName, selectableFieldTables, d, relationTitlesByTableId)
                   const inferredMode: 'table' | 'custom' =

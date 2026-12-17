@@ -25,18 +25,18 @@ export async function sendEmail({ clinicId, to, subject, text, html }: SendEmail
       username: process.env.SMTP_USER,
       password: process.env.SMTP_PASS,
       fromAddress: process.env.SMTP_FROM || process.env.SMTP_USER,
-      fromName: process.env.DEFAULT_CLINIC_NAME || 'Klinik Sistemi',
+      fromName: process.env.DEFAULT_CLINIC_NAME || 'İşletme Sistemi',
     }
   }
 
   // Kontrol: Ayarlar eksik mi?
   if (!settings?.host || !settings.port || !settings.username || !settings.password) {
-    throw new Error('SMTP bağlantısı etkin değil. 💡 Öneri: Panel → Entegrasyonlar veya Klinikler ekranından E-posta / SMTP kurulumunu tamamlayın.')
+    throw new Error('SMTP bağlantısı etkin değil. 💡 Öneri: Panel → Entegrasyonlar veya İşletmeler ekranından E-posta / SMTP kurulumunu tamamlayın.')
   }
 
   try {
     const info = await sendSmtpMailWithFallback(settings, {
-      from: `"${settings.fromName || 'Klinik Sistemi'}" <${settings.fromAddress || settings.username}>`,
+      from: `"${settings.fromName || 'İşletme Sistemi'}" <${settings.fromAddress || settings.username}>`,
       to: Array.isArray(to) ? to.join(', ') : to,
       subject,
       text,

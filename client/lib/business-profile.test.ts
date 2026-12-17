@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CATEGORY_GROUPS,
   calendarEnvelope,
   defaultWeeklyHours,
   formatDayHours,
@@ -10,7 +9,6 @@ import {
   parseStoredOfferings,
   parseStoredProfile,
   profileCompletion,
-  searchCategories,
   summarizeStaffWeek,
   validateDay,
   validateProfile,
@@ -19,19 +17,6 @@ import {
   emptyBusinessProfile,
   type WeeklyHours,
 } from './business-profile'
-
-describe('işletme kategorisi', () => {
-  it('Google tarzı popüler gruplar ilk dört sırada', () => {
-    expect(CATEGORY_GROUPS.slice(0, 4).map((g) => g.label)).toEqual(['Yiyecek ve İçecek', 'Alışveriş', 'Hizmetler', 'Otel ve Konaklama'])
-  })
-
-  it('Türkçe karakter duyarsız arar, başı eşleşenleri öne alır ve seçilenleri dışlar', () => {
-    expect(searchCategories('dis').map((r) => r.label)).toEqual(expect.arrayContaining(['Diş Kliniği', 'Diş Hekimi']))
-    expect(searchCategories('KUAFÖR')[0]).toEqual({ label: 'Kuaför', group: 'Güzellik ve Bakım' })
-    expect(searchCategories('klinik', 10, ['Diş Kliniği']).map((r) => r.label)).not.toContain('Diş Kliniği')
-    expect(searchCategories('   ')).toEqual([])
-  })
-})
 
 describe('çalışma saatleri', () => {
   it('varsayılan: hafta içi 09:00–18:00 açık, hafta sonu kapalı', () => {
@@ -68,10 +53,10 @@ describe('çalışma saatleri', () => {
 describe('profil doğrulama ve saklama', () => {
   it('zorunlu alanları ve doluluğu hesaplar', () => {
     const p = emptyBusinessProfile()
-    expect(Object.keys(validateProfile(p)).sort()).toEqual(['location', 'name', 'primaryCategory'])
-    const filled = { ...p, name: 'Moda Kuaför', primaryCategory: 'Kuaför', location: { lat: 40.98, lng: 29.02, address: 'Moda' }, addressDirections: 'Kat 2' }
+    expect(Object.keys(validateProfile(p)).sort()).toEqual(['location', 'name'])
+    const filled = { ...p, name: 'Moda Kuaför', location: { lat: 40.98, lng: 29.02, address: 'Moda' }, addressDirections: 'Kat 2' }
     expect(validateProfile(filled)).toEqual({})
-    expect(profileCompletion(p)).toBe(20)
+    expect(profileCompletion(p)).toBe(25)
     expect(profileCompletion(filled)).toBe(100)
   })
 

@@ -154,6 +154,15 @@ export const webAssistantPlugin = new Elysia({ prefix: '/api/web-assistant' })
         systemInstruction = 'Sen profesyonel ve nazik bir Türkçe işletme asistanısın. Kısa ve net yanıt ver.'
       }
     }
+    try {
+      const { businessProfileContext } = await import('../services/business-profile')
+      const profileContext = await businessProfileContext(clinicId)
+      if (profileContext) systemInstruction += `\n\n${profileContext}`
+    } catch (err) {
+      console.error('[WebAssistant] Genel işletme bilgileri okunamadı:', err)
+      set.status = 503
+      return { error: 'İşletme bilgileri şu anda okunamıyor.' }
+    }
 
     const safeHistory = Array.isArray(b.history)
       ? b.history

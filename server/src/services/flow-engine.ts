@@ -4,6 +4,10 @@ import { flowSessions } from '../db/schema'
 import { isRemovedWebhookAction } from './flow-validation'
 import {
   evaluateConditionNode,
+  flowEndMessage,
+  lookupFollowup,
+  resetStockRepeatFields,
+  stockQuestionMessage,
   getActiveFlow,
   getTransferPromptConfig,
   injectFlowSystemVariables,
@@ -183,6 +187,10 @@ export function buildFlowNodePrompt(
   fields: Record<string, unknown> = {},
 ): string | undefined {
   if (node.type === 'FIELD') {
+    if (node.data.lookupResult) return flowEndMessage(node, fields)
+    if (node.data.stockResponses) {
+      return `${stockQuestionMessage(node, fields)} (Bu soruyu sorduktan sonra DUR ve müşterinin cevabını bekle.)`
+    }
     const nextEdge = edgesFrom(flow.edges, node.id)[0]
     const nextNode = nextEdge ? flow.nodes.find(n => n.id === nextEdge.target) : undefined
     if (
@@ -220,11 +228,14 @@ export function buildFlowNodePrompt(
     const base = node.data.description || `${readableTarget} bilgisini kullanıcıdan kısa ve açık biçimde iste.`
     return `${base} (Bu soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; cevap almadan sıradaki adıma geçme.)`
   }
-  if (node.type === 'END') return node.data.message || 'Görüşmeyi kısa ve nazikçe tamamla.'
+  if (node.type === 'END') return flowEndMessage(node, fields)
   if (node.type === 'ACTION') {
     const act = String(node.data.action || '')
     if (act === 'wait_reprompt' || act === 'wait') {
-      return renderFlowTemplate(node.data.message || 'Sizi dinliyorum, nasıl yardımcı olabilirim?', fields)
+      const message = node.data.lookupResult
+        ? flowEndMessage(node, fields)
+        : node.data.message || 'Sizi dinliyorum, nasıl yardımcı olabilirim?'
+      return renderFlowTemplate(message, fields)
     }
     if (act === 'switch_prompt') {
       return renderFlowTemplate(node.data.promptInstruction || node.data.message || '', fields)
@@ -422,13 +433,20 @@ export class FlowEngine {
     return Object.keys(this.state.fields).some(k => k.startsWith('_transferConfirmAsked_') && this.state.fields[k] === 'true')
   }
 
-  private next(edge?: FlowEdge) { this.state.currentNodeId = edge?.target }
+  private next(edge?: FlowEdge) {
+    this.state.currentNodeId = edge?.target
+    const target = this.node()
+    if (target?.type === 'ACTION' && target.data.repeatable === true) {
+      this.state.completedActions = this.state.completedActions.filter(id => id !== target.id)
+    }
+  }
 
   private promptFor(node: FlowNode) {
     return buildFlowNodePrompt(this.state.flow, node, this.state.fields)
   }
 
   private async advance(): Promise<FlowEngineResult> {
+    const initialNodeId = this.state.currentNodeId
     this.state.fields = injectFlowSystemVariables(this.state.fields, {
       direction: this.direction,
       channel: this.channel,
@@ -439,6 +457,12 @@ export class FlowEngine {
       if (!node) return { success: false, revision: this.revision, fields: this.state.fields, message: 'Akışın devam edeceği adım bulunamadı.' }
       if (node.type === 'START') { this.next(edgesFrom(this.state.flow.edges, node.id)[0]); continue }
       if (node.type === 'FIELD') {
+        if (node.data.lookupResult) {
+          const prompt = lookupFollowup(node, this.state.fields, initialNodeId === node.id)
+          if (prompt) return { success: true, revision: this.revision, fields: this.state.fields, next: { nodeId: node.id, type: node.type, prompt } }
+          this.next(edgesFrom(this.state.flow.edges, node.id)[0])
+          continue
+        }
         if (!validField(node, this.state.fields)) {
           const isOptional = node.data.required === false
           if (isOptional && hasCompletedDownstreamField(this.state.flow, node.id, this.state.fields)) {
@@ -458,7 +482,7 @@ export class FlowEngine {
           }).catch((): Record<string, unknown> => ({}))
           for (const [ck, cv] of Object.entries(condPatch)) {
             if (cv === undefined || cv === null) continue
-            if (this.state.fields[ck] === undefined) {
+            if (node.data.stockLookup || node.data.dynamicLookup || this.state.fields[ck] === undefined) {
               this.state.fields[ck] = cv
             }
           }
@@ -467,12 +491,16 @@ export class FlowEngine {
           direction: this.direction,
           channel: this.channel,
         })
+        if (matched && node.data.stockRepeat) resetStockRepeatFields(node, this.state.fields)
         const branch = matched ? 'true' : 'false'
         this.next(edgesFrom(this.state.flow.edges, node.id).find(edge => edge.sourceHandle === branch)); continue
       }
       if (node.type === 'ACTION') {
         const act = String(node.data.action || '')
         if (!this.state.completedActions.includes(node.id)) {
+          for (const fieldName of node.data.clearFieldsOnEnter || []) {
+            if (typeof fieldName === 'string') delete this.state.fields[fieldName]
+          }
           if (act === 'set_variable') {
             const varName = String(node.data.variableName || '').trim()
             if (varName) {

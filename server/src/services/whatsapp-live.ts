@@ -248,6 +248,6 @@ export const handoffDeclaration: FunctionDeclaration = {
 
 export const pauseOffTopicDeclaration: FunctionDeclaration = {
   name: 'konuDisiSohbetDuraklat',
-  description: 'Klinik veya randevu dışı ısrarlı mesaj sınırı aşıldığında bu sohbet için yapay zekanın otomatik yanıtlamasını duraklatır.',
+  description: 'İşletme veya randevu dışı ısrarlı mesaj sınırı aşıldığında bu sohbet için yapay zekanın otomatik yanıtlamasını duraklatır.',
   parameters: { type: Type.OBJECT, properties: {} },
 }

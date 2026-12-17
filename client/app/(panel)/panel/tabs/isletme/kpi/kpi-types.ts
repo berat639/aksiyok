@@ -48,6 +48,7 @@ export interface KpiUnitFormat {
 }
 
 export interface KpiCardConfig {
+  alert?: { operator: 'gt' | 'gte' | 'lt' | 'lte' | 'eq'; threshold: number }
   id: string
   title: string
   sourceId: string
@@ -111,6 +112,8 @@ export interface KpiTimeMetric extends KpiMetricBase {
 
 export interface KpiBreakdownMetric extends KpiMetricBase {
   kind: 'breakdown'
+  headlineValue?: number
+  showShares?: boolean
   items: { name: string; value: number }[]
 }
 

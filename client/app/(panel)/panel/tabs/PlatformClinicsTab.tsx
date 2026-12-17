@@ -2,7 +2,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { IMaskInput } from 'react-imask'
 import ConfirmModal from '../../../admin/components/ConfirmModal'
-import N8nMetaWhatsAppCard from '../../../admin/components/N8nMetaWhatsAppCard'
+// import N8nMetaWhatsAppCard from '../../../admin/components/N8nMetaWhatsAppCard'
 import PlatformSystemPrompts from './PlatformSystemPrompts'
 import styles from './PlatformClinicsTab.module.css'
 
@@ -448,7 +448,7 @@ export default function PlatformClinicsTab() {
         <Field label="İşletme adı">
           <input
             required
-            placeholder="Örn: Yıldız Kuaför veya Kaya Klinik"
+            placeholder="Örn: Yıldız Kuaför veya Kaya Sağlık"
             value={name}
             onChange={e => {
               const val = e.target.value
@@ -480,7 +480,7 @@ export default function PlatformClinicsTab() {
             <option value="dental_clinic">Klinik / Sağlık Şablonu (Odontogram, Tedavi, DICOM)</option>
           </select>
         </Field>
-        <Field label="Mevcut İşletme/Klinikten Kopyala (Opsiyonel)">
+        <Field label="Mevcut İşletmeden Kopyala (Opsiyonel)">
           <select
             value={sourceClinicId}
             onChange={e => {
@@ -1062,7 +1062,7 @@ export default function PlatformClinicsTab() {
           </div>
         )}
       </section>
-      <N8nMetaWhatsAppCard clinicId={selected} />
+      {/* <N8nMetaWhatsAppCard clinicId={selected} /> */}
 
       <section className={styles.card}>
         <div className={styles.setupHeading}>

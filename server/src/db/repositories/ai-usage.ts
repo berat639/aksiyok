@@ -10,6 +10,7 @@ export type AiUsageSource =
   | 'whatsapp'
   | 'embedding'
   | 'simulator'
+  | 'kpi_builder'
 
 let usageSchemaReady = false
 

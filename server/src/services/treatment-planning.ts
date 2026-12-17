@@ -253,7 +253,7 @@ export async function saveTreatmentPlan(input: SavePlanInput, clinicId: string, 
       }
       const materialIds = [...new Set(normalized.flatMap(item => item.materials.map(m => m.inventoryItemId)))]
       const stock = materialIds.length ? await tx.select().from(inventoryItems).where(and(eq(inventoryItems.clinicId, clinicId), inArray(inventoryItems.id, materialIds))) : []
-      if (stock.length !== materialIds.length) throw new TreatmentPlanError('Seçilen malzeme kliniğe ait değil')
+      if (stock.length !== materialIds.length) throw new TreatmentPlanError('Seçilen malzeme işletmeye ait değil')
       for (const item of normalized) for (const material of item.materials) {
         const found = stock.find(row => row.id === material.inventoryItemId)!
         material.name = found.name
@@ -345,7 +345,7 @@ export async function saveTreatmentPlan(input: SavePlanInput, clinicId: string, 
       const catalogIds = [...new Set(normalized.map(item => item.metadata?.procedureId).filter((id): id is string => typeof id === 'string'))]
       if (catalogIds.some(id => !validUuid(id))) throw new TreatmentPlanError('Katalog kimliği geçersiz')
       const catalog = catalogIds.length ? await tx.select().from(treatmentCatalog).where(and(eq(treatmentCatalog.clinicId, clinicId), inArray(treatmentCatalog.id, catalogIds))) : []
-      if (catalog.length !== catalogIds.length) throw new TreatmentPlanError('Katalog kaydı bu kliniğe ait değil')
+      if (catalog.length !== catalogIds.length) throw new TreatmentPlanError('Katalog kaydı bu işletmeye ait değil')
 
       const processedIds = new Set<string>()
       for (let i = 0; i < normalized.length; i++) {
@@ -469,7 +469,7 @@ export async function createStandaloneTreatment(patientId: string, input: Treatm
     }
     const ids = materials.map(item => item.inventoryItemId)
     const stock = ids.length ? await tx.select().from(inventoryItems).where(and(eq(inventoryItems.clinicId, clinicId), inArray(inventoryItems.id, ids))) : []
-    if (stock.length !== ids.length) throw new TreatmentPlanError('Seçilen malzeme kliniğe ait değil')
+    if (stock.length !== ids.length) throw new TreatmentPlanError('Seçilen malzeme işletmeye ait değil')
     for (const material of materials) {
       const item = stock.find(row => row.id === material.inventoryItemId)!
       material.name = item.name

@@ -154,17 +154,17 @@ export async function beginTest(id: string, service: Service, body: Record<strin
         if (!result.success) throw new SetupError(`${result.message} 💡 Öneri: Çıkış numarasının Gelen numaralar listesinde yer aldığından ve test numarasının +90 5XX... cep telefonu olduğundan emin olun.`)
       }
     } else if (service === 'sms') {
-      const result = await sendSMS({usercode:c.username,password:c.password,senderId:c.senderId!,phone:target,message:'Klinik entegrasyon test mesajı.'})
+      const result = await sendSMS({usercode:c.username,password:c.password,senderId:c.senderId!,phone:target,message:'İşletme entegrasyon test mesajı.'})
       if (!result.success) throw new SetupError(result.reason || 'SMS sağlayıcısı test gönderimini kabul etmedi. 💡 Öneri: API kullanıcı kodu, parola ve onaylı gönderici başlığını (MsgHeader) kontrol edin.')
     } else {
       try {
         const info = await sendSmtpMailWithFallback(
           c,
           {
-            from: { name: c.fromName || 'Klinik', address: c.fromAddress! },
+            from: { name: c.fromName || 'İşletme', address: c.fromAddress! },
             to: target,
-            subject: 'Klinik bağlantı testi',
-            text: 'Klinik e-posta entegrasyonu test mesajı.',
+            subject: 'İşletme bağlantı testi',
+            text: 'İşletme e-posta entegrasyonu test mesajı.',
           },
           true,
         )

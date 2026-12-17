@@ -70,7 +70,7 @@ export async function processReminders() {
           const [template] = await db.select().from(notificationTemplates).where(and(eq(notificationTemplates.clinicId, clinic.id),
             eq(notificationTemplates.type, channel), eq(notificationTemplates.name, 'periodic_reminder'))).limit(1)
           const fallbackReminder = clinic.businessTemplate === 'dental_clinic'
-            ? 'Kontrol zamanınız geldi. Randevu için kliniğinizle iletişime geçebilirsiniz.'
+            ? 'Kontrol zamanınız geldi. Randevu için işletmemizle iletişime geçebilirsiniz.'
             : 'Hatırlatma zamanınız geldi. Randevu veya bilgi için işletmemizle iletişime geçebilirsiniz.'
           const message = (template?.content || fallbackReminder)
             .replace(/\{\{hasta_adi\}\}/g, patient.name).replace(/\{\{islem\}\}/g, treatment.procedureName)

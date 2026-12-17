@@ -1620,7 +1620,7 @@ export async function linkTreatmentToAppointment(appointmentId: string, treatmen
   const [valid] = await db.select({ id: treatmentPlans.id }).from(treatmentPlans)
     .innerJoin(dentalAppointments, eq(dentalAppointments.id, appointmentId))
     .where(and(eq(treatmentPlans.id, treatmentPlanId), eq(treatmentPlans.clinicId, clinicId), eq(dentalAppointments.clinicId, clinicId), eq(treatmentPlans.patientId, dentalAppointments.patientId))).limit(1)
-  if (!valid) throw new Error('Randevu veya tedavi bu kliniğe ait değil')
+  if (!valid) throw new Error('Randevu veya tedavi bu işletmeye ait değil')
   // Check if already linked
   const existing = await db.select().from(appointmentTreatments)
     .where(and(eq(appointmentTreatments.appointmentId, appointmentId), eq(appointmentTreatments.treatmentPlanId, treatmentPlanId)))
@@ -2393,7 +2393,7 @@ export async function approveAiAppointment(id: string, data: {
     if (patientId) {
       const [patient] = await tx.select({ id: patients.id }).from(patients)
         .where(and(eq(patients.id, patientId), eq(patients.clinicId, clinicId))).limit(1)
-      if (!patient) throw new Error('Seçilen hasta bu kliniğe ait değil.')
+      if (!patient) throw new Error('Seçilen hasta bu işletmeye ait değil.')
       if (data.patientUpdate && (data.patientUpdate.name?.trim() || data.patientUpdate.phone !== undefined)) {
         await tx.update(patients).set({
           ...(data.patientUpdate.name?.trim() ? { name: data.patientUpdate.name.trim() } : {}),
@@ -2522,7 +2522,7 @@ export async function getPatientConsultations(patientId: string) {
 }
 
 export async function getClinicConsultationAutocomplete(clinicId: string) {
-  if (clinicId !== requireClinicId()) throw new Error('Bu kliniğe erişim yetkiniz yok')
+  if (clinicId !== requireClinicId()) throw new Error('Bu işletmeye erişim yetkiniz yok')
   const rows = await db.select({
     consultationNote: consultations.consultationNote,
     diseaseNote: consultations.diseaseNote

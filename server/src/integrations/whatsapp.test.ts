@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   detectLocationRequest,
   detectOptOut,
+  EvolutionError,
   evolutionConnectionState,
   normalizeEvolutionQr,
   normalizePhone,
@@ -13,6 +14,7 @@ import {
   signN8nPayload,
   verifyN8nSignature,
   verifyWebhookSecret,
+  validateEvolutionUrl,
 } from './whatsapp'
 
 const now = Date.now()
@@ -49,6 +51,11 @@ describe('Evolution webhook normalization', () => {
 })
 
 describe('WhatsApp safety helpers', () => {
+  test('bağlantı hataları sağlayıcı adı yerine WhatsApp ifadesini kullanır', () => {
+    expect(new EvolutionError(503, false).message).toBe('WhatsApp bağlantı hatası (503).')
+    expect(() => validateEvolutionUrl('ftp://example.com')).toThrow('Geçerli bir HTTP/HTTPS WhatsApp sunucu adresi girin.')
+  })
+
   test('normalizes valid Evolution QR payloads and rejects non-PNG data', () => {
     const png = 'iVBORw0KGgo='
     expect(normalizeEvolutionQr(`data:image/png;base64,${png}`)).toBe(`data:image/png;base64,${png}`)

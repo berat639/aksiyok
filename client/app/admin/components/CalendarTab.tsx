@@ -3318,7 +3318,7 @@ export default function CalendarTab({ onNavigateToClinicStaff }: { onNavigateToC
                           <option value="scheduled">📅 Planlandı (Teyit Bekliyor)</option>
                           <option value="confirmed">✅ Gelecek (Onaylandı)</option>
                           <option value="arrived_unconfirmed">🚶 Teyitsiz Geldi</option>
-                          <option value="waiting_in_clinic">{isClinicMode ? '🏥 Klinikte Bekliyor' : '📍 Merkezde / Ofiste Bekliyor'}</option>
+                          <option value="waiting_in_clinic">{isClinicMode ? '🏥 İşletmede Bekliyor' : '📍 Merkezde / Ofiste Bekliyor'}</option>
                           <option value="in_progress">🔄 Devam Ediyor</option>
                           <option value="completed">✓ Tamamlandı</option>
                           <option value="postponed">⏳ Erteleme Talebi / Ertelendi</option>

@@ -445,8 +445,8 @@ async function formatAppointmentMessage(params: {
   const hostname = await resolveClinicHostname(clinic.id)
   const link = tokenPlain ? buildAppointmentLink(hostname, tokenPlain) : ''
   const doctorPart = doctorName ? ` (${doctorName})` : ''
-  const placeSuffix = isDental ? 'kliniğimizde' : 'işletmemizde'
-  const placeGenitive = isDental ? 'kliniğimizdeki' : 'işletmemizdeki'
+  const placeSuffix = 'işletmemizde'
+  const placeGenitive = 'işletmemizdeki'
 
   if (kind === 'appointment_created') {
     return {
@@ -894,7 +894,7 @@ export async function getPublicAppointmentByToken(token: string) {
     : []
 
   return {
-    clinicName: clinic?.name || (isDental ? 'Diş Kliniği' : 'İşletme'),
+    clinicName: clinic?.name || (isDental ? 'Diş Sağlığı İşletmesi' : 'İşletme'),
     businessTemplate: clinic?.businessTemplate || 'general',
     patientName: patient?.name || appointment.intakePatientName || (isDental ? 'Sayın Hastamız' : 'Sayın Müşterimiz'),
     doctorName: doctor?.name || null,

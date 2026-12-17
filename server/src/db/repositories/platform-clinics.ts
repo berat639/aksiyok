@@ -221,7 +221,7 @@ export async function createPlatformClinic(
         .where(eq(clinics.id, input.sourceClinicId))
         .limit(1)
       if (!src) {
-        throw new ClinicProvisioningError('Kopyalanacak kaynak işletme/klinik bulunamadı.', 404)
+        throw new ClinicProvisioningError('Kopyalanacak kaynak işletme bulunamadı.', 404)
       }
       sourceClinic = src
     }

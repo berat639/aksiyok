@@ -37,6 +37,7 @@ export interface DynamicColumnConfig {
   relationDirection?: 'forward' | 'inverse'
   cardinality?: RelationCardinality
   allowMultiple?: boolean
+  autoStockCode?: boolean
 }
 
 export interface DynamicColumnDef {

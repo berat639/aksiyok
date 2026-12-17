@@ -2036,15 +2036,15 @@ export default function DentalCprViewerModal({ onClose, initialFiles }: DentalCp
           </dd>
 
           <dt
-            data-tip="Kliniğin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
-            title="Kliniğin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
+            data-tip="İşletmenin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
+            title="İşletmenin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
           >
             Hasta No
           </dt>
           <dd
             id="pm-id"
-            data-tip="Kliniğin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
-            title="Kliniğin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
+            data-tip="İşletmenin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
+            title="İşletmenin veya görüntüleme merkezinin hastaya verdiği kayıt numarasıdır."
           >
             —
           </dd>
@@ -2103,15 +2103,15 @@ export default function DentalCprViewerModal({ onClose, initialFiles }: DentalCp
           </dd>
 
           <dt
-            data-tip="Çekimin gerçekleştirildiği klinik ve sorumlu hekim bilgisidir."
-            title="Çekimin gerçekleştirildiği klinik ve sorumlu hekim bilgisidir."
+            data-tip="Çekimin gerçekleştirildiği işletme ve sorumlu hekim bilgisidir."
+            title="Çekimin gerçekleştirildiği işletme ve sorumlu hekim bilgisidir."
           >
             Kurum / Hekim
           </dt>
           <dd
             id="pm-clinic"
-            data-tip="Çekimin gerçekleştirildiği klinik ve sorumlu hekim bilgisidir."
-            title="Çekimin gerçekleştirildiği klinik ve sorumlu hekim bilgisidir."
+            data-tip="Çekimin gerçekleştirildiği işletme ve sorumlu hekim bilgisidir."
+            title="Çekimin gerçekleştirildiği işletme ve sorumlu hekim bilgisidir."
           >
             —
           </dd>

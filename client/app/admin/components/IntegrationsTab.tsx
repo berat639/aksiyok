@@ -1,7 +1,7 @@
 'use client'
 
 import EvolutionWhatsAppCard from './EvolutionWhatsAppCard'
-import N8nMetaWhatsAppCard from './N8nMetaWhatsAppCard'
+// import N8nMetaWhatsAppCard from './N8nMetaWhatsAppCard'
 import BillingIntegrationsCard from './BillingIntegrationsCard'
 import SubscriptionCheckoutModal, {
   type SubscriptionModalMode,
@@ -220,7 +220,7 @@ function ManagedIntegrationCard({
           secure: portNum === 465 ? 'ssl' : 'tls',
           username: smtpUsername.trim(),
           ...(smtpPassword.trim() ? { password: smtpPassword.trim() } : {}),
-          fromName: smtpFromName.trim() || 'Klinik',
+          fromName: smtpFromName.trim() || 'İşletme',
           fromAddress: (smtpFromAddress.trim() || smtpUsername.trim()),
         }
       } else if (service === 'sms') {
@@ -351,7 +351,7 @@ function ManagedIntegrationCard({
                       setSmtpUsername(e.target.value)
                       if (!smtpFromAddress) setSmtpFromAddress(e.target.value)
                     }}
-                    placeholder="ornek@klinik.com"
+                    placeholder="ornek@isletme.com"
                   />
                 </Field>
                 <Field label={state.config?.hasPassword ? 'SMTP Parolası (Kayıtlı — değiştirmek için yazın)' : 'SMTP Parolası / Uygulama Şifresi'}>
@@ -367,7 +367,7 @@ function ManagedIntegrationCard({
                   <input
                     value={smtpFromName}
                     onChange={e => setSmtpFromName(e.target.value)}
-                    placeholder="Klinik Adı"
+                    placeholder="İşletme Adı"
                   />
                 </Field>
                 <Field label="Gönderici E-Posta Adresi (From Address)">
@@ -375,7 +375,7 @@ function ManagedIntegrationCard({
                     type="email"
                     value={smtpFromAddress}
                     onChange={e => setSmtpFromAddress(e.target.value)}
-                    placeholder="ornek@klinik.com"
+                    placeholder="ornek@isletme.com"
                   />
                 </Field>
               </div>
@@ -464,7 +464,7 @@ function ManagedIntegrationCard({
                     placeholder={state.config?.hasPassword ? '•••••••• (Kayıtlı)' : 'SIP Şifresi'}
                   />
                 </Field>
-                <Field label="Klinik Telefon Numaraları (+90850... virgülle ayırın)">
+                <Field label="İşletme Telefon Numaraları (+90850... virgülle ayırın)">
                   <input
                     value={phoneNumbersText}
                     onChange={e => setPhoneNumbersText(e.target.value)}
@@ -800,7 +800,7 @@ export default function IntegrationsTab({ apiPrefix = '/api/admin/integrations' 
       ) : (
         <>
           <ManagedIntegrationCard title="Çağrı Merkezi / Santral" service="phone" state={integrationStatus.phone} apiPrefix={apiPrefix} onRefresh={refreshIntegrations} onToast={showToast} />
-          <ManagedIntegrationCard title="Klinik Telefon Numaraları" service="phone" state={integrationStatus.phone} numbers apiPrefix={apiPrefix} onRefresh={refreshIntegrations} onToast={showToast} />
+          <ManagedIntegrationCard title="İşletme Telefon Numaraları" service="phone" state={integrationStatus.phone} numbers apiPrefix={apiPrefix} onRefresh={refreshIntegrations} onToast={showToast} />
         </>
       )}
 
@@ -845,7 +845,7 @@ export default function IntegrationsTab({ apiPrefix = '/api/admin/integrations' 
       ) : (
         <>
           <EvolutionWhatsAppCard />
-          <N8nMetaWhatsAppCard />
+          {/* <N8nMetaWhatsAppCard /> */}
         </>
       )}
 

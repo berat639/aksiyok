@@ -403,7 +403,7 @@ export default function N8nMetaWhatsAppCard({ clinicId }: { clinicId?: string } 
       {loading ? (
         <p>n8n ve Meta WhatsApp ayarları yükleniyor…</p>
       ) : !config ? (
-        <p>Klinik bilgisi bulunamadı.</p>
+        <p>İşletme bilgisi bulunamadı.</p>
       ) : (
         <>
           <div className={styles.grid}>
@@ -414,7 +414,7 @@ export default function N8nMetaWhatsAppCard({ clinicId }: { clinicId?: string } 
                 disabled={busy}
                 onChange={e => setProvider(e.target.value as 'evolution' | 'n8n_meta')}
               >
-                <option value="evolution">Mevcut QR Bağlantısı (Evolution)</option>
+                <option value="evolution">Mevcut Karekod Bağlantısı</option>
                 <option value="n8n_meta">n8n ve Resmi Meta WhatsApp Business Bağlantısı</option>
               </select>
             </label>
@@ -572,7 +572,7 @@ export default function N8nMetaWhatsAppCard({ clinicId }: { clinicId?: string } 
             <div>
               <strong>Hazır n8n İş Akışı Şablonu (Tek Tıkla Kurulum)</strong>
               <p style={{ margin: '4px 0 0', fontSize: 12 }}>
-                Sunucunuzdaki n8n servisinde iş akışları hazır aktif edilmiştir. Dilerseniz kliniğinize özel yapılandırılmış JSON dosyasını indirip özelleştirebilirsiniz.
+                Sunucunuzdaki n8n servisinde iş akışları hazır aktif edilmiştir. Dilerseniz işletmenize özel yapılandırılmış JSON dosyasını indirip özelleştirebilirsiniz.
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

@@ -31,6 +31,7 @@ import {
 import { toast } from 'react-hot-toast'
 import clay from '@/app/(panel)/panel/tabs/isletme/isletme-clay.module.css'
 import depth from '@/styles/clinic-depth.module.css'
+import { useBackdropDismiss } from '@/hooks/useBackdropDismiss'
 import InfoTooltip from '../ui/InfoTooltip'
 import s from './DynamicFinanceWorkspace.module.css'
 import ClinicalDatePicker from './ui/ClinicalDatePicker'
@@ -284,6 +285,7 @@ export default function DynamicFinanceWorkspace() {
   const [formServiceRowIds, setFormServiceRowIds] = useState<string[]>([])
   const [formNotes, setFormNotes] = useState('')
   const [savingEntry, setSavingEntry] = useState(false)
+  const backdropDismiss = useBackdropDismiss(() => setQuickModalOpen(false))
 
   const loadAll = useCallback(
     async (activePeriod: FinancePeriod = period) => {
@@ -342,7 +344,8 @@ export default function DynamicFinanceWorkspace() {
   const previewAmounts = useMemo(() => {
     const raw = Number(String(formAmount).replace(',', '.'))
     if (!Number.isFinite(raw) || raw === 0) return null
-    const rate = formCurrency === 'TRY' ? 1 : Math.max(0.0001, Number(String(formExchangeRate).replace(',', '.')) || 1)
+    const parsedRate = Number(String(formExchangeRate).replace(',', '.'))
+    const rate = formCurrency === 'TRY' ? 1 : Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : null
     let net: number
     let vat: number
     let gross: number
@@ -359,7 +362,7 @@ export default function DynamicFinanceWorkspace() {
       net,
       vat,
       gross,
-      baseTry: round2(gross * rate),
+      baseTry: rate === null ? null : round2(gross * rate),
     }
   }, [formAmount, formCurrency, formExchangeRate, formVatRate, formVatIncluded])
 
@@ -437,6 +440,7 @@ export default function DynamicFinanceWorkspace() {
 
     const cleanTaxDigits = formCounterpartyTaxId.replace(/\D/g, '')
     if (cleanTaxDigits.length > 0 && cleanTaxDigits.length !== 10 && cleanTaxDigits.length !== 11) {
+      setShowAccountingDetails(true)
       toast.error('VKN 10 haneli, TCKN 11 haneli olmalıdır')
       return
     }
@@ -446,6 +450,7 @@ export default function DynamicFinanceWorkspace() {
         ? 1
         : Number(String(formExchangeRate).replace(',', '.'))
     if (formCurrency !== 'TRY' && (!Number.isFinite(parsedRate) || parsedRate <= 0)) {
+      setShowAccountingDetails(true)
       toast.error('Lütfen geçerli bir döviz kuru giriniz')
       return
     }
@@ -628,6 +633,15 @@ export default function DynamicFinanceWorkspace() {
   const hasInvalidTaxLength =
     taxDigitsOnly.length > 0 && taxDigitsOnly.length !== 10 && taxDigitsOnly.length !== 11
   const activeCategories = entryType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES
+  const detailsSummary = [
+    formCurrency !== 'TRY' ? `Para birimi: ${formCurrency}` : '',
+    formVatRate > 0 ? `%${formVatRate} KDV` : '',
+    !formVatIncluded ? 'KDV hariç' : '',
+    entryType === 'expense' && formQuantity !== '1' ? `Miktar: ${formQuantity}` : '',
+    entryType === 'income' && (formPersonRowId || formServiceRowIds.length) ? 'İlgili kayıt seçildi' : '',
+    formDocumentType !== 'belgesiz' || formDocumentNumber || formCounterpartyTaxId ? 'Belge bilgisi eklendi' : '',
+    formNotes ? 'Not eklendi' : '',
+  ].filter(Boolean).join(' · ')
 
   return (
     <div className={clay.scope}>
@@ -1030,10 +1044,13 @@ export default function DynamicFinanceWorkspace() {
 
       {/* 460px Clay/Neo Hızlı Gelir & Gider Modalı */}
       {quickModalOpen && (
-        <div className={depth.backdrop} onClick={() => setQuickModalOpen(false)}>
+        <div className={depth.backdrop} {...backdropDismiss}>
           <div
             className={`${depth.modal} ${s.modalShell}`}
             onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="finance-entry-title"
           >
             <div
               className={`${clay.scope} ${s.modalSurface}`}
@@ -1053,10 +1070,10 @@ export default function DynamicFinanceWorkspace() {
                       <ArrowDownRight size={16} strokeWidth={2.3} color="#ffffff" />
                     )}
                   </span>
-                  <h3 className={clay.cardTitle}>
+                  <h3 id="finance-entry-title" className={clay.cardTitle}>
                     {entryType === 'income'
-                      ? 'Yeni Tahsilat / Gelir Ekle'
-                      : 'Yeni Gider / Masraf Ekle'}
+                      ? 'Tahsilat / Gelir Ekle'
+                      : 'Gider Ekle'}
                   </h3>
                 </div>
                 <button
@@ -1072,6 +1089,7 @@ export default function DynamicFinanceWorkspace() {
               <div className={clay.segmentTrack} style={{ width: '100%' }}>
                 <button
                   type="button"
+                  aria-pressed={entryType === 'income'}
                   onClick={() => handleSwitchEntryType('income')}
                   className={`${
                     entryType === 'income' ? clay.segmentOn : clay.segment
@@ -1081,6 +1099,7 @@ export default function DynamicFinanceWorkspace() {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={entryType === 'expense'}
                   onClick={() => handleSwitchEntryType('expense')}
                   className={`${
                     entryType === 'expense' ? clay.segmentOn : clay.segment
@@ -1091,75 +1110,25 @@ export default function DynamicFinanceWorkspace() {
               </div>
 
               <form onSubmit={handleSubmitQuickEntry} className={s.modalForm}>
-                {entryType === 'income' && overview?.quickEntryRelations.personTable && (
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>
-                      Bağlı {overview.quickEntryRelations.personTable.name} (İsteğe Bağlı)
-                    </label>
-                    <select
-                      value={formPersonRowId}
-                      onChange={(e) => {
-                        const nextId = e.target.value
-                        setFormPersonRowId(nextId)
-                        const found = overview.quickEntryRelations.personTable?.rows.find(
-                          (r) => r.id === nextId
-                        )
-                        if (found) {
-                          setFormCounterpartyName(found.displayTitle)
-                          if (!formTitle.trim()) {
-                            setFormTitle(`${found.displayTitle} — Tahsilat`)
-                          }
-                        }
-                      }}
-                      className={clay.wellSelect}
-                    >
-                      <option value="">Kayıt seçiniz…</option>
-                      {overview.quickEntryRelations.personTable.rows.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.displayTitle}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                <label className={clay.field}>
+                  <span className={clay.fieldLabel}>
+                    Tutar{formVatRate > 0 ? (formVatIncluded ? ' (KDV dahil)' : ' (KDV hariç)') : ''}
+                    {formCurrency !== 'TRY' ? ` (${formCurrency})` : ''} *
+                  </span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    inputMode="decimal"
+                    required
+                    value={formAmount}
+                    onChange={(e) => setFormAmount(e.target.value)}
+                    placeholder="0,00"
+                    className={`${clay.wellInput} ${s.amountInput}`}
+                  />
+                </label>
 
-                {entryType === 'income' &&
-                  overview?.quickEntryRelations.serviceTable &&
-                  overview.quickEntryRelations.serviceTable.rows.length > 0 && (
-                    <div className={clay.field}>
-                      <label className={clay.fieldLabel}>
-                        İlgili {overview.quickEntryRelations.serviceTable.name} (Seçildiğinde Tutar
-                        Önerilir)
-                      </label>
-                      <div className={s.serviceChipsWell}>
-                        {overview.quickEntryRelations.serviceTable.rows.slice(0, 24).map((svc) => {
-                          const active = formServiceRowIds.includes(svc.id)
-                          return (
-                            <button
-                              key={svc.id}
-                              type="button"
-                              onClick={() => handleToggleServiceRow(svc.id)}
-                              className={
-                                active ? `${clay.ctlBtnOn} ${s.serviceChipBtn}` : clay.ctlBtnSm
-                              }
-                            >
-                              <span>
-                                {svc.displayTitle}
-                                {svc.suggestedAmount > 0
-                                  ? ` (${svc.suggestedAmount.toLocaleString('tr-TR')} ₺)`
-                                  : ''}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                <div className={clay.field}>
-                  <label className={clay.fieldLabel}>
-                    {entryType === 'income' ? 'Gelir / İşlem Açıklaması' : 'Gider Kalemi / Başlık'}
-                  </label>
+                <label className={clay.field}>
+                  <span className={clay.fieldLabel}>Açıklama</span>
                   <input
                     type="text"
                     value={formTitle}
@@ -1171,45 +1140,31 @@ export default function DynamicFinanceWorkspace() {
                     }
                     className={clay.wellInput}
                   />
-                </div>
+                </label>
 
-                <div className={entryType === 'expense' ? s.formGridExpense : clay.field}>
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>
-                      {entryType === 'income' ? 'Gelir Kategorisi' : 'Gider Kategorisi'}
-                    </label>
-                    <select
-                      value={formCategory}
-                      onChange={(e) => setFormCategory(e.target.value)}
-                      className={clay.wellSelect}
-                    >
-                      {activeCategories.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {entryType === 'expense' && (
-                    <div className={clay.field}>
-                      <label className={clay.fieldLabel}>Adet / Miktar</label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={formQuantity}
-                        onChange={(e) => setFormQuantity(e.target.value)}
-                        className={clay.wellInput}
-                      />
-                    </div>
-                  )}
-                </div>
+                <label className={clay.field}>
+                  <span className={clay.fieldLabel}>
+                    {entryType === 'income' ? 'Gelir türü' : 'Gider türü'}
+                  </span>
+                  <select
+                    value={formCategory}
+                    onChange={(e) => setFormCategory(e.target.value)}
+                    className={clay.wellSelect}
+                  >
+                    {activeCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-                <div className={clay.field}>
-                  <label className={clay.fieldLabel}>
+                <label className={clay.field}>
+                  <span className={clay.fieldLabel}>
                     {entryType === 'income'
-                      ? 'Cari / Müşteri Ünvanı (İsteğe Bağlı)'
-                      : 'Tedarikçi / Cari Ünvanı (İsteğe Bağlı)'}
-                  </label>
+                      ? 'Müşteri / Ödeyen (isteğe bağlı)'
+                      : 'Tedarikçi / Alıcı (isteğe bağlı)'}
+                  </span>
                   <input
                     type="text"
                     value={formCounterpartyName}
@@ -1221,77 +1176,7 @@ export default function DynamicFinanceWorkspace() {
                     }
                     className={clay.wellInput}
                   />
-                </div>
-
-                <div className={s.formGridAmount}>
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>
-                      {formVatIncluded ? 'Toplam Tutar (KDV Dahil) *' : 'Tutar (KDV Hariç) *'}
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      value={formAmount}
-                      onChange={(e) => setFormAmount(e.target.value)}
-                      placeholder="0,00"
-                      className={`${clay.wellInput} ${s.amountInput}`}
-                    />
-                  </div>
-
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>Para Birimi</label>
-                    <select
-                      value={formCurrency}
-                      onChange={(e) => {
-                        const nextCur = e.target.value as CurrencyCode
-                        setFormCurrency(nextCur)
-                        if (nextCur === 'TRY') setFormExchangeRate('1')
-                        else if (formExchangeRate === '1') setFormExchangeRate('')
-                      }}
-                      className={clay.wellSelect}
-                    >
-                      {CURRENCY_OPTIONS.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>KDV Oranı</label>
-                    <select
-                      value={String(formVatRate)}
-                      onChange={(e) => setFormVatRate(Number(e.target.value))}
-                      className={clay.wellSelect}
-                    >
-                      {VAT_RATE_OPTIONS.map((v) => (
-                        <option key={v.value} value={String(v.value)}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {formCurrency !== 'TRY' && (
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>
-                      Döviz Kuru (1 {formCurrency} = ₺) *
-                    </label>
-                    <input
-                      type="number"
-                      step="0.0001"
-                      min="0.0001"
-                      required
-                      value={formExchangeRate}
-                      onChange={(e) => setFormExchangeRate(e.target.value)}
-                      placeholder="Örn: 38.50"
-                      className={clay.wellInput}
-                    />
-                  </div>
-                )}
+                </label>
 
                 {previewAmounts && (formVatRate > 0 || formCurrency !== 'TRY') && (
                   <div className={s.taxPreviewStrip} aria-live="polite">
@@ -1313,7 +1198,7 @@ export default function DynamicFinanceWorkspace() {
                         {formatMoneyByCurrency(previewAmounts.gross, formCurrency)}
                       </strong>
                     </span>
-                    {formCurrency !== 'TRY' && (
+                    {formCurrency !== 'TRY' && previewAmounts.baseTry !== null && (
                       <span className={s.taxPreviewItem}>
                         <span>TL Karşılığı:</span>
                         <strong className={s.taxPreviewVal}>
@@ -1325,8 +1210,8 @@ export default function DynamicFinanceWorkspace() {
                 )}
 
                 <div className={s.formGrid2}>
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>İşlem Tarihi</label>
+                  <div className={clay.field} role="group" aria-label="İşlem tarihi">
+                    <span className={clay.fieldLabel}>İşlem tarihi</span>
                     <div className={s.datePickerWrap}>
                       <ClinicalDatePicker
                         value={formDate}
@@ -1335,8 +1220,8 @@ export default function DynamicFinanceWorkspace() {
                     </div>
                   </div>
 
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>Ödeme Yöntemi</label>
+                  <label className={clay.field}>
+                    <span className={clay.fieldLabel}>Ödeme yöntemi</span>
                     <select
                       value={formMethod}
                       onChange={(e) => setFormMethod(e.target.value)}
@@ -1348,14 +1233,14 @@ export default function DynamicFinanceWorkspace() {
                         </option>
                       ))}
                     </select>
-                  </div>
+                  </label>
                 </div>
 
                 <div className={s.formGrid2}>
-                  <div className={clay.field}>
-                    <label className={clay.fieldLabel}>
+                  <label className={clay.field}>
+                    <span className={clay.fieldLabel}>
                       {entryType === 'income' ? 'Tahsilat Durumu' : 'Ödeme Durumu'}
-                    </label>
+                    </span>
                     <select
                       value={formStatus}
                       onChange={(e) => setFormStatus(e.target.value as EntryPaymentStatus)}
@@ -1369,11 +1254,11 @@ export default function DynamicFinanceWorkspace() {
                           : 'Bekliyor / Vadeli Borç'}
                       </option>
                     </select>
-                  </div>
+                  </label>
 
                   {formStatus === 'pending' || formStatus === 'partial' ? (
-                    <div className={clay.field}>
-                      <label className={clay.fieldLabel}>Planlanan Vade Tarihi</label>
+                    <div className={clay.field} role="group" aria-label="Planlanan vade tarihi">
+                      <span className={clay.fieldLabel}>Planlanan vade tarihi</span>
                       <div className={s.datePickerWrap}>
                         <ClinicalDatePicker
                           value={formDueDate}
@@ -1382,9 +1267,109 @@ export default function DynamicFinanceWorkspace() {
                         />
                       </div>
                     </div>
-                  ) : (
-                    <div className={clay.field}>
-                      <label className={clay.fieldLabel}>Belge Türü</label>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAccountingDetails((prev) => !prev)}
+                  className={s.accountingToggleBtn}
+                  aria-expanded={showAccountingDetails}
+                >
+                  <span className={s.accountingToggleLeft}>
+                    <FileSpreadsheet size={14} />
+                    <span>Diğer bilgiler (isteğe bağlı)</span>
+                  </span>
+                  {showAccountingDetails ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </button>
+
+                {!showAccountingDetails && detailsSummary && (
+                  <p className={s.detailsSummary}>{detailsSummary}</p>
+                )}
+
+                {showAccountingDetails && (
+                  <div className={s.accountingPanel}>
+                    {entryType === 'income' && overview?.quickEntryRelations.personTable && (
+                      <label className={clay.field}>
+                        <span className={clay.fieldLabel}>Bağlı {overview.quickEntryRelations.personTable.name}</span>
+                        <select
+                          value={formPersonRowId}
+                          onChange={(e) => {
+                            const nextId = e.target.value
+                            setFormPersonRowId(nextId)
+                            const found = overview.quickEntryRelations.personTable?.rows.find((r) => r.id === nextId)
+                            if (found) {
+                              setFormCounterpartyName(found.displayTitle)
+                              if (!formTitle.trim()) setFormTitle(`${found.displayTitle} — Tahsilat`)
+                            }
+                          }}
+                          className={clay.wellSelect}
+                        >
+                          <option value="">Kayıt seçin</option>
+                          {overview.quickEntryRelations.personTable.rows.map((r) => (
+                            <option key={r.id} value={r.id}>{r.displayTitle}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    {entryType === 'income' && overview?.quickEntryRelations.serviceTable &&
+                      overview.quickEntryRelations.serviceTable.rows.length > 0 && (
+                        <div className={clay.field}>
+                          <span className={clay.fieldLabel}>İlgili {overview.quickEntryRelations.serviceTable.name}</span>
+                          <div className={s.serviceChipsWell}>
+                            {overview.quickEntryRelations.serviceTable.rows.slice(0, 24).map((svc) => {
+                              const active = formServiceRowIds.includes(svc.id)
+                              return (
+                                <button key={svc.id} type="button" aria-pressed={active}
+                                  onClick={() => handleToggleServiceRow(svc.id)}
+                                  className={active ? `${clay.ctlBtnOn} ${s.serviceChipBtn}` : clay.ctlBtnSm}>
+                                  <span>{svc.displayTitle}{svc.suggestedAmount > 0 ? ` (${svc.suggestedAmount.toLocaleString('tr-TR')} ₺)` : ''}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                    {entryType === 'expense' && (
+                      <label className={clay.field}>
+                        <span className={clay.fieldLabel}>Adet / Miktar</span>
+                        <input type="number" min="1" value={formQuantity}
+                          onChange={(e) => setFormQuantity(e.target.value)} className={clay.wellInput} />
+                      </label>
+                    )}
+
+                    <div className={s.formGrid2}>
+                      <label className={clay.field}>
+                        <span className={clay.fieldLabel}>Para birimi</span>
+                        <select value={formCurrency} onChange={(e) => {
+                          const nextCur = e.target.value as CurrencyCode
+                          setFormCurrency(nextCur)
+                          if (nextCur === 'TRY') setFormExchangeRate('1')
+                          else if (formExchangeRate === '1') setFormExchangeRate('')
+                        }} className={clay.wellSelect}>
+                          {CURRENCY_OPTIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                        </select>
+                      </label>
+                      <label className={clay.field}>
+                        <span className={clay.fieldLabel}>KDV oranı</span>
+                        <select value={String(formVatRate)} onChange={(e) => setFormVatRate(Number(e.target.value))} className={clay.wellSelect}>
+                          {VAT_RATE_OPTIONS.map((v) => <option key={v.value} value={String(v.value)}>{v.label}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    {formCurrency !== 'TRY' && (
+                      <label className={clay.field}>
+                        <span className={clay.fieldLabel}>Döviz kuru (1 {formCurrency} = ₺) *</span>
+                        <input type="number" step="0.0001" min="0.0001" required
+                          value={formExchangeRate} onChange={(e) => setFormExchangeRate(e.target.value)}
+                          placeholder="Örn: 38.50" className={clay.wellInput} />
+                      </label>
+                    )}
+
+                    <label className={clay.field}>
+                      <span className={clay.fieldLabel}>Belge türü</span>
                       <select
                         value={formDocumentType}
                         onChange={(e) => setFormDocumentType(e.target.value)}
@@ -1396,46 +1381,11 @@ export default function DynamicFinanceWorkspace() {
                           </option>
                         ))}
                       </select>
-                    </div>
-                  )}
-                </div>
-
-                {/* Belge & Ön Muhasebe Bilgileri (İsteğe Bağlı Açılır Bölüm) */}
-                <button
-                  type="button"
-                  onClick={() => setShowAccountingDetails((prev) => !prev)}
-                  className={s.accountingToggleBtn}
-                  aria-expanded={showAccountingDetails}
-                >
-                  <span className={s.accountingToggleLeft}>
-                    <FileSpreadsheet size={14} />
-                    <span>Belge &amp; Ön Muhasebe Bilgileri (İsteğe Bağlı)</span>
-                  </span>
-                  {showAccountingDetails ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                </button>
-
-                {showAccountingDetails && (
-                  <div className={s.accountingPanel}>
-                    {(formStatus === 'pending' || formStatus === 'partial') && (
-                      <div className={clay.field}>
-                        <label className={clay.fieldLabel}>Belge Türü</label>
-                        <select
-                          value={formDocumentType}
-                          onChange={(e) => setFormDocumentType(e.target.value)}
-                          className={clay.wellSelect}
-                        >
-                          {DOCUMENT_TYPES.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
+                    </label>
 
                     <div className={s.formGrid2}>
-                      <div className={clay.field}>
-                        <label className={clay.fieldLabel}>Belge / Fatura No</label>
+                      <label className={clay.field}>
+                        <span className={clay.fieldLabel}>Belge / Fatura No</span>
                         <input
                           type="text"
                           value={formDocumentNumber}
@@ -1443,10 +1393,10 @@ export default function DynamicFinanceWorkspace() {
                           placeholder="Örn: GIB2026000000001"
                           className={clay.wellInput}
                         />
-                      </div>
+                      </label>
 
-                      <div className={clay.field}>
-                        <label className={clay.fieldLabel}>VKN / TCKN</label>
+                      <label className={clay.field}>
+                        <span className={clay.fieldLabel}>Vergi / Kimlik numarası</span>
                         <input
                           type="text"
                           inputMode="numeric"
@@ -1463,11 +1413,11 @@ export default function DynamicFinanceWorkspace() {
                             VKN 10, TCKN 11 haneli olmalıdır
                           </span>
                         )}
-                      </div>
+                      </label>
                     </div>
 
-                    <div className={clay.field}>
-                      <label className={clay.fieldLabel}>KDV Hesaplama</label>
+                    <label className={clay.field}>
+                      <span className={clay.fieldLabel}>KDV hesaplama</span>
                       <select
                         value={formVatIncluded ? 'included' : 'excluded'}
                         onChange={(e) => setFormVatIncluded(e.target.value === 'included')}
@@ -1476,20 +1426,14 @@ export default function DynamicFinanceWorkspace() {
                         <option value="included">Girilen Tutar KDV Dahil</option>
                         <option value="excluded">Girilen Tutar KDV Hariç</option>
                       </select>
-                    </div>
+                    </label>
+                    <label className={clay.field}>
+                      <span className={clay.fieldLabel}>Not</span>
+                      <input type="text" value={formNotes} onChange={(e) => setFormNotes(e.target.value)}
+                        placeholder="Ek açıklama veya referans bilgisi…" className={clay.wellInput} />
+                    </label>
                   </div>
                 )}
-
-                <div className={clay.field}>
-                  <label className={clay.fieldLabel}>Not (İsteğe Bağlı)</label>
-                  <input
-                    type="text"
-                    value={formNotes}
-                    onChange={(e) => setFormNotes(e.target.value)}
-                    placeholder="Ek açıklama veya referans bilgisi…"
-                    className={clay.wellInput}
-                  />
-                </div>
 
                 <div className={s.modalFooter}>
                   <button

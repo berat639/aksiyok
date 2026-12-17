@@ -24,6 +24,7 @@ import {
   warmClinicAppointmentCache,
 } from './services/assistant-appointments'
 import { buildClinicRosterAndHoursText, searchKnowledge } from './services/knowledge'
+import { BUSINESS_PROFILE_FLOW_RULE, BUSINESS_PROFILE_MARKER } from './services/business-profile'
 import { sendLocationToCaller } from './services/voice-whatsapp'
 import { findCustomerDocByPhone } from './db/repositories/knowledge'
 import { currentClinicId, runWithTenantContext } from './tenancy/context'
@@ -228,7 +229,7 @@ export async function createLiveSession(
 
     if (name === 'veriTablosuSorgula') {
       const clinicId = options.clinicId || currentClinicId()
-      if (!clinicId) return { success: false, kayitli: false, message: 'Klinik bağlamı bulunamadı.' }
+      if (!clinicId) return { success: false, kayitli: false, message: 'İşletme bağlamı bulunamadı.' }
       try {
         const { queryDynamicTableRecord } = await import('./db/repositories/dynamic-tables')
         const searchValue = typeof args.aranan_deger === 'string' ? args.aranan_deger.trim() : ''
@@ -266,7 +267,7 @@ export async function createLiveSession(
 
     if (name === 'veriTablosunaKaydet') {
       const clinicId = options.clinicId || currentClinicId()
-      if (!clinicId) return { success: false, message: 'Klinik bağlamı bulunamadı.' }
+      if (!clinicId) return { success: false, message: 'İşletme bağlamı bulunamadı.' }
       const rawNested = (args.bilgiler && typeof args.bilgiler === 'object') ? (args.bilgiler as Record<string, unknown>) : {}
       const extraArgs = Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'bilgiler' && k !== 'hedef_tablo_id'))
       const candidatePhone = rawNested.telefon ?? extraArgs.telefon
@@ -999,7 +1000,7 @@ export async function createLiveSession(
       ? '\n\n' + SEMANTIC_TURN_PROMPT_INSTRUCTION
       : '') + (flowEngine
         ? '\n\n' + flowRuntimeInstruction
-        : ''),
+        : '') + (options.systemPrompt.includes(BUSINESS_PROFILE_MARKER) ? '\n\n' + BUSINESS_PROFILE_FLOW_RULE : ''),
   )
   const liveConfig: any = {
     responseModalities: [Modality.AUDIO],

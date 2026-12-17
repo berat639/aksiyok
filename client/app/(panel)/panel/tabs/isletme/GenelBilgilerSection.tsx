@@ -1,14 +1,16 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Building2, Camera, CheckCircle2, Clock, Loader2, Lock, MapPin, Navigation, Plus, Save, Trash2 } from 'lucide-react'
+import { Building2, Camera, CheckCircle2, Clock, Loader2, MapPin, Navigation, Plus, Save, Trash2 } from 'lucide-react'
 import {
   calendarEnvelope,
   emptyBusinessProfile,
   formatDayHours,
   loadBusinessProfile,
+  loadSharedBusinessProfile,
   profileCompletion,
   saveBusinessProfile,
+  saveSharedBusinessProfile,
   validateExtraBusiness,
   validateProfile,
   weeklyHoursFromCalendar,
@@ -18,7 +20,8 @@ import {
   type ProfileIssues,
 } from '@/lib/business-profile'
 import InfoTooltip from '../../../../admin/components/ui/InfoTooltip'
-import CategoryPicker from './CategoryPicker'
+// import CategoryPicker from './CategoryPicker'
+// import { Lock } from 'lucide-react'
 import LocationCard from './LocationCard'
 import WorkingHoursEditor from './WorkingHoursEditor'
 import s from './isletme.module.css'
@@ -30,11 +33,15 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
   const [dirty, setDirty] = useState(false)
   const [notice, setNotice] = useState('')
   const [syncNote, setSyncNote] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [serverLoaded, setServerLoaded] = useState(false)
   const [logoUrl, setLogoUrl] = useState('')
   const [logoErr, setLogoErr] = useState(false)
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [logoNotice, setLogoNotice] = useState<{ kind: 'good' | 'err'; text: string } | null>(null)
   const logoInputRef = useRef<HTMLInputElement>(null)
+  const editVersion = useRef(0)
 
   useEffect(() => {
     let alive = true
@@ -86,19 +93,35 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
   }
 
   useEffect(() => {
-    const stored = loadBusinessProfile(scope)
-    if (stored) {
-      setProfile(stored)
-      return
-    }
     let alive = true
-    setProfile(emptyBusinessProfile())
-    fetch('/api/calendar/working-hours', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((cfg) => {
-        if (alive && cfg) setProfile((p) => (p ? { ...p, hours: weeklyHoursFromCalendar(cfg) } : p))
-      })
-      .catch(() => {})
+    setProfile(null)
+    setSaveError('')
+    setServerLoaded(false)
+    void (async () => {
+      let shared: BusinessProfile | null = null
+      try {
+        shared = await loadSharedBusinessProfile(scope)
+        if (alive) setServerLoaded(true)
+      } catch (error) {
+        if (alive) setSaveError(`${error instanceof Error ? error.message : 'İşletme bilgileri sunucudan yüklenemedi.'} Sayfayı yenileyip tekrar deneyin.`)
+      }
+      if (!alive) return
+      const stored = shared || loadBusinessProfile(scope)
+      if (stored) {
+        setProfile(stored)
+        return
+      }
+      setProfile(emptyBusinessProfile())
+      try {
+        const response = await fetch('/api/calendar/working-hours', { credentials: 'include' })
+        if (response.ok) {
+          const cfg = await response.json()
+          if (alive) setProfile((p) => (p ? { ...p, hours: weeklyHoursFromCalendar(cfg) } : p))
+        }
+      } catch (error) {
+        console.error('Takvim saatleri yüklenemedi:', error)
+      }
+    })()
     return () => {
       alive = false
     }
@@ -118,6 +141,7 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
   const todaySummary = activeUnit.hours[todayIdx] ? formatDayHours(activeUnit.hours[todayIdx]!) : '—'
 
   const updatePrimary = (patch: Partial<BusinessProfile>) => {
+    editVersion.current++
     const next = { ...profile, ...patch }
     setProfile(next)
     setDirty(true)
@@ -126,6 +150,7 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
   }
 
   const updateExtra = (id: string, patch: Partial<ExtraBusiness>) => {
+    editVersion.current++
     const nextExtras = extras.map((b) => (b.id === id ? { ...b, ...patch } : b))
     const next = { ...profile, extraBusinesses: nextExtras }
     setProfile(next)
@@ -141,10 +166,11 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
   }
 
   const addBusiness = () => {
-    if (!profile.primaryCategory.trim()) {
-      setIssues({ ...issues, primaryCategory: 'Yeni işletme eklemek için önce ana kategori seçin.' })
-      return
-    }
+    editVersion.current++
+    // if (!profile.primaryCategory.trim()) {
+    //   setIssues({ ...issues, primaryCategory: 'Yeni işletme eklemek için önce ana kategori seçin.' })
+    //   return
+    // }
     const nextBiz: ExtraBusiness = {
       id: `biz-${Date.now().toString(36)}`,
       name: '',
@@ -161,6 +187,7 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
 
   const removeActiveExtra = () => {
     if (!activeExtra) return
+    editVersion.current++
     const nextExtras = extras.filter((b) => b.id !== activeExtra.id)
     setProfile({ ...profile, extraBusinesses: nextExtras })
     setActiveId('primary')
@@ -170,6 +197,7 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
   }
 
   const save = async () => {
+    if (!serverLoaded) return
     const primaryIssues = validateProfile(profile)
     if (Object.keys(primaryIssues).length) {
       setActiveId('primary')
@@ -188,14 +216,29 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
     }
 
     setIssues({})
-    const saved = saveBusinessProfile(profile, scope)
-    setProfile(saved)
-    setDirty(false)
-    setNotice(extras.length > 0 ? 'Tüm işletme bilgileri kaydedildi.' : 'Genel işletme bilgileri kaydedildi.')
+    setSaveError('')
+    setSaving(true)
+    const savedVersion = editVersion.current
+    let shared: BusinessProfile
+    try {
+      shared = await saveSharedBusinessProfile(profile)
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'İşletme bilgileri kaydedilemedi.')
+      setSaving(false)
+      return
+    }
+    const saved = saveBusinessProfile(shared, scope)
+    const hasNewEdits = editVersion.current !== savedVersion
+    if (!hasNewEdits) setProfile(saved)
+    setDirty(hasNewEdits)
+    setNotice(hasNewEdits ? 'Bilgiler kaydedildi; sonraki değişiklikler henüz kaydedilmedi.' : extras.length > 0 ? 'Tüm işletme bilgileri kaydedildi.' : 'Genel işletme bilgileri kaydedildi.')
     onSaved?.(saved)
 
     const envelope = calendarEnvelope(saved.hours)
-    if (!envelope) return
+    if (!envelope) {
+      setSaving(false)
+      return
+    }
     setSyncNote('')
     try {
       const res = await fetch('/api/admin/settings/working-hours', {
@@ -209,10 +252,12 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
         window.dispatchEvent(new CustomEvent('clinicWorkingHoursUpdated', { detail: data?.workingHours || data }))
         setSyncNote(`Takvim saat aralığı ${envelope.startTime}–${envelope.endTime} olarak eşitlendi.`)
       } else {
-        setSyncNote(data?.error || 'Takvim saat aralığı güncellenemedi; bilgiler bu cihazda kaydedildi.')
+        setSyncNote(data?.error || 'Takvim saat aralığı güncellenemedi; işletme bilgileri kaydedildi.')
       }
     } catch {
-      setSyncNote('Takvim saat aralığı güncellenemedi; bilgiler bu cihazda kaydedildi.')
+      setSyncNote('Takvim saat aralığı güncellenemedi; işletme bilgileri kaydedildi.')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -262,14 +307,12 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
             <div style={{ minWidth: 0 }}>
               <div className={s.genelHeroTitleRow}>
                 <h3 className={s.genelHeroName}>{activeDisplayName}</h3>
-                {profile.primaryCategory && (
-                  <span className={s.genelHeroPill}>{profile.primaryCategory}</span>
-                )}
+                {/* {profile.primaryCategory && <span className={s.genelHeroPill}>{profile.primaryCategory}</span>} */}
                 {extras.length > 0 && (
                   <span className={s.genelHeroPill}>+{extras.length} şube</span>
                 )}
                 <InfoTooltip title="İşletme Logosu ve Şubeler" glyph="?">
-                  Soldaki yuvarlak ambleme tıklayarak işletme logonuzu yükleyebilirsiniz; yüklenen logo anasayfadaki asistan ekranında da otomatik görünür. Ana işletmenizle aynı kategoride birden fazla şube ekleyebilirsiniz.
+                  Soldaki yuvarlak ambleme tıklayarak işletme logonuzu yükleyebilirsiniz; yüklenen logo anasayfadaki asistan ekranında da otomatik görünür. Her şube için ayrı çalışma saatleri ve konum belirleyebilirsiniz.
                 </InfoTooltip>
               </div>
               <div className={s.genelHeroMeta}>
@@ -350,7 +393,7 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
                   <Building2 size={17} strokeWidth={2.3} color="#ffffff" />
                 </span>
                 <div className={s.genelCardTitleRow}>
-                  <h3 className={s.genelCardTitle}>İşletme adı ve kategorisi</h3>
+                  <h3 className={s.genelCardTitle}>İşletme adı</h3>
                 </div>
               </div>
               {!isPrimary && (
@@ -382,26 +425,18 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
               {issues.name && <p className={s.error}>{issues.name}</p>}
             </div>
 
-            {isPrimary ? (
+            {/* {isPrimary ? (
               <CategoryPicker
                 primary={profile.primaryCategory}
                 invalid={issues.primaryCategory}
-                onChange={(primary) =>
-                  updatePrimary({ primaryCategory: primary, extraCategories: [] })
-                }
+                onChange={(primary) => updatePrimary({ primaryCategory: primary, extraCategories: [] })}
               />
             ) : (
               <div className={s.lockedCategoryBox}>
-                <div className={s.row} style={{ gap: 6 }}>
-                  <Lock size={13} color="var(--foreground-2)" />
-                  <span className={s.muted}>Ortak kategori:</span>
-                  <span className={s.catChipPrimary}>{profile.primaryCategory}</span>
-                </div>
-                <InfoTooltip title="Aynı kategori kuralı" glyph="?">
-                  Ek işletmeler ana işletmenizle aynı kategoride olmalıdır. Kategoriyi ana işletmeden değiştirebilirsiniz.
-                </InfoTooltip>
+                <Lock size={13} color="var(--foreground-2)" />
+                <span>Ortak kategori: {profile.primaryCategory}</span>
               </div>
-            )}
+            )} */}
           </section>
 
           <section className={s.genelCard}>
@@ -487,8 +522,9 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
         </div>
         <div className={s.row} style={{ gap: 8 }}>
           {notice && <span className={s.genelSuccessPill}><CheckCircle2 size={14} /> {notice}</span>}
+          {saveError && <span role="alert" className={s.error}>{saveError}</span>}
           {Object.keys(issues).length > 0 && <span className={s.error} style={{ margin: 0 }}>Eksik alanları tamamlayın.</span>}
-          <button type="button" className={s.genelSaveBtn} onClick={save} disabled={!dirty && !Object.keys(issues).length && Boolean(profile.updatedAt)}>
+          <button type="button" className={s.genelSaveBtn} onClick={save} disabled={!serverLoaded || saving || (!dirty && !Object.keys(issues).length && Boolean(profile.updatedAt) && !saveError)}>
             <Save size={14} color="#ffffff" />
             <span style={{ color: '#ffffff' }}>Kaydet</span>
           </button>

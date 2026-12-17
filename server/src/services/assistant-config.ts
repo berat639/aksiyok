@@ -186,6 +186,15 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
     )
   }
 
+  try {
+    const { businessProfileContext } = await import('./business-profile')
+    const includeMap = !isWhatsApp || (await getSetting('ai.whatsapp.allow_location_sharing')) !== 'false'
+    const profileText = await businessProfileContext(undefined, includeMap)
+    if (profileText) parts.push(profileText)
+  } catch (err) {
+    console.error('[Assistant] Genel işletme bilgileri okunamadı:', err)
+  }
+
   // Inject live clinic doctor roster and working hours from DB so the assistant
   // immediately knows active doctors, their specialties, and clinic hours.
   if (!minimalFlow) {
@@ -262,7 +271,7 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
       const waCloseMsg = (waCloseMsgRaw?.trim() || DEFAULT_WHATSAPP_OFF_TOPIC_MESSAGE).trim()
       const inScopeSubject = dynMeta?.isNonDentalTenant
         ? 'veri tabloları, ilan/kayıt bilgileri, hizmetler veya randevu'
-        : 'klinik veya randevu'
+        : 'işletme veya randevu'
       const scopeHint = dynMeta?.hasDynamicTables
         ? ' (Link, ürün/kayıt, fiyat ve tablo soruları kapsam içidir.)'
         : ''
@@ -317,7 +326,7 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
         parts.push(
           dynMeta?.isNonDentalTenant
             ? 'KONU DIŞI ISRAR: İşletme, veri tabloları veya randevu dışı konuda ilkinde yönlendir; ikincisinde vedalaşıp cagriySonlandir çağır.'
-            : 'KONU DIŞI ISRAR: Klinik veya randevu dışı konuda ilkinde yönlendir; ikincisinde vedalaşıp cagriySonlandir çağır.',
+            : 'KONU DIŞI ISRAR: İşletme veya randevu dışı konuda ilkinde yönlendir; ikincisinde vedalaşıp cagriySonlandir çağır.',
         )
       }
     }

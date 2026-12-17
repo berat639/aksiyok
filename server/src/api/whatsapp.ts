@@ -74,10 +74,7 @@ async function generateWhatsAppReplyText(
       const locationUrl = detectLocationRequest(userText) ? await getSetting('whatsapp.location_url') : null
       if (locationUrl) {
         const locationMessage = await getSetting('whatsapp.location_message')
-        const defaultLoc =
-          businessTemplate === 'dental_clinic'
-            ? 'Kliniğimizin konumuna aşağıdaki bağlantıdan ulaşabilirsiniz:'
-            : 'İşletmemizin konumuna aşağıdaki bağlantıdan ulaşabilirsiniz:'
+        const defaultLoc = 'İşletmemizin konumuna aşağıdaki bağlantıdan ulaşabilirsiniz:'
         return `${locationMessage || defaultLoc}\n${locationUrl}`
       }
       const previous = await db
@@ -139,7 +136,7 @@ async function generateWhatsAppReplyText(
         history,
         systemPrompt: `${prompt}${flowStepInstruction}${dynamicProfileContext}
 
-Kanal: WhatsApp. ${businessTemplate === 'dental_clinic' ? 'Klinik' : 'İşletme'}: ${clinic.name}. Tarih/saat: ${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}.
+Kanal: WhatsApp. İşletme: ${clinic.name}. Tarih/saat: ${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}.
 Doğrulanmış telefon: ${phone || 'bilinmiyor'}.`,
         tools: [...tools, ...extraWaTools],
         executeTool: (name, args) =>
@@ -674,12 +671,12 @@ export const whatsappPlugin = new Elysia()
     const instanceName = typeof payload?.instance === 'string' ? payload.instance.trim() : ''
     if (!instanceName) {
       set.status = 400
-      return { error: 'Evolution instance adı eksik.' }
+      return { error: 'WhatsApp bağlantı adı eksik.' }
     }
     const [clinic] = await db.select().from(clinics).where(eq(clinics.evolutionInstanceName, instanceName)).limit(1)
     if (!clinic) {
       set.status = 404
-      return { error: 'İlgili klinik instance bulunamadı.' }
+      return { error: 'İlgili işletme bağlantısı bulunamadı.' }
     }
     const incomingSecret = request.headers.get('x-voiceai-webhook-secret') || request.headers.get('x-webhook-secret')
     if (clinic.evolutionWebhookSecret && incomingSecret && !verifyWebhookSecret(incomingSecret, openSecret(clinic.evolutionWebhookSecret))) {
@@ -701,7 +698,7 @@ export const whatsappPlugin = new Elysia()
     const resolvedClinic = await resolveN8nWebhookClinic(params.clinicId, payload)
     if (!resolvedClinic) {
       set.status = 404
-      return { error: 'İlgili klinik bulunamadı.' }
+      return { error: 'İlgili işletme bulunamadı.' }
     }
     await getOrInitN8nWhatsAppConfig(resolvedClinic.id)
     const clinic = await getWhatsAppClinic(resolvedClinic.id)

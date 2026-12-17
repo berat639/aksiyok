@@ -1442,7 +1442,7 @@ const app = new Elysia()
     }
     return tenant
       ? { ok: true, maxActiveCalls, queueGroup, clinicId: tenant.clinicId }
-      : { ok: false, error: 'Klinik domaini tanımlı değil', maxActiveCalls: 3, queueGroup }
+      : { ok: false, error: 'İşletme alan adı tanımlı değil', maxActiveCalls: 3, queueGroup }
   })
 
   // ── Outbound Calls ─────────────────────────────────────────────────────────
@@ -1559,7 +1559,7 @@ const app = new Elysia()
       lat: lat ?? '',
       lng: lng ?? '',
       locationUrl: locationUrl ?? '',
-      locationMessage: locationMessage ?? '📍 Kliniğimizin konumu ve açık adres bilgileri:',
+      locationMessage: locationMessage ?? '📍 İşletmemizin konumu ve açık adres bilgileri:',
     }
   })
 
@@ -1582,7 +1582,7 @@ const app = new Elysia()
     } else if (!locationUrl && address) {
       locationUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`
     }
-    const locationMessage = String(input.locationMessage ?? '📍 Kliniğimizin konumu ve açık adres bilgileri:').trim()
+    const locationMessage = String(input.locationMessage ?? '📍 İşletmemizin konumu ve açık adres bilgileri:').trim()
 
     await Promise.all([
       setSetting('whatsapp.location_address', address),
@@ -1635,7 +1635,7 @@ const app = new Elysia()
         const lat = String(item.lat ?? '')
         const lon = String(item.lon ?? '')
         const displayName = String(item.display_name ?? '')
-        const shortTitle = String(item.name || displayName.split(',')[0] || 'Klinik Konumu').trim()
+        const shortTitle = String(item.name || displayName.split(',')[0] || 'İşletme Konumu').trim()
         return {
           title: shortTitle,
           address: displayName,
@@ -1845,6 +1845,30 @@ const app = new Elysia()
       set.status = err?.status || 400
       return { error: err?.message || 'Entegrasyon kaldırılamadı.' }
     }
+  })
+
+  .get('/api/admin/settings/business-profile', async () => {
+    const { getBusinessProfile } = await import('./services/business-profile')
+    return { profile: await getBusinessProfile() }
+  })
+  .put('/api/admin/settings/business-profile', async ({ body, set, cookie, request }) => {
+    const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
+    const { hasClinicStaffPermission } = await import('./services/staff-invitations')
+    if (!user || !(await hasClinicStaffPermission(requireClinicId(), user.role, 'editClinicWorkingHours', user.id))) {
+      set.status = 403
+      return { error: 'İşletme bilgilerini değiştirme yetkiniz bulunmuyor.' }
+    }
+    const { isBusinessProfile, saveBusinessProfile } = await import('./services/business-profile')
+    const payload = (body ?? {}) as { profile?: unknown; onlyIfMissing?: unknown }
+    if (!isBusinessProfile(payload.profile) || JSON.stringify(payload.profile).length > 100_000
+      || (payload.onlyIfMissing !== undefined && typeof payload.onlyIfMissing !== 'boolean')) {
+      set.status = 400
+      return { error: 'İşletme bilgileri geçersiz.' }
+    }
+    const profile = await saveBusinessProfile(payload.profile, payload.onlyIfMissing === true)
+    const { invalidateClinicRosterCache } = await import('./services/knowledge')
+    invalidateClinicRosterCache(requireClinicId())
+    return { profile }
   })
 
   // ── Branding Settings ──────────────────────────────────────────────────────
@@ -2344,7 +2368,7 @@ const app = new Elysia()
       if (action && action.action === 'send_wa_location') {
         await engine.completeAction(action.nodeId, true)
       }
-      return { success: true, message: 'Klinik konumu WhatsApp üzerinden paylaşıldı.' }
+      return { success: true, message: 'İşletme konumu WhatsApp üzerinden paylaşıldı.' }
     }
     if (input.name === 'hastaNotKaydet' || input.name === 'musteriNotKaydet') {
       if (!step.success || !action || !['save_patient_note', 'notBirak'].includes(action.action)) {

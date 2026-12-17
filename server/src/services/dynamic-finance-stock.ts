@@ -20,6 +20,8 @@ import {
   createDynamicRelation,
   createDynamicRow,
   createDynamicTable,
+  ensureStockCodeColumn,
+  GENERAL_STOCK_CATEGORIES,
   getCanonicalFinanceColumnSpecs,
   getStudioSchema,
   inferModuleMappingForTable,
@@ -1520,7 +1522,12 @@ export async function getDynamicStockOverview(opts?: {
   const searchLower = (opts?.search || '').trim().toLocaleLowerCase('tr-TR')
   const alertFilter = opts?.alertFilter ?? 'all'
 
-  const { resolved } = await resolveEffectiveModuleTables()
+  let { resolved } = await resolveEffectiveModuleTables()
+  const stockColumnsChanged = await Promise.all(
+    resolved.filter((entry) => entry.moduleRole === 'stock_inventory')
+      .map((entry) => ensureStockCodeColumn(entry.table.id)),
+  )
+  if (stockColumnsChanged.some(Boolean)) ({ resolved } = await resolveEffectiveModuleTables())
   const invTables = resolved.filter((r) => r.moduleRole === 'stock_inventory')
   const maintTables = resolved.filter((r) => r.moduleRole === 'asset_maintenance')
   const movTables = resolved.filter((r) => r.moduleRole === 'stock_movement')
@@ -2145,11 +2152,7 @@ export async function applyModuleStarterPack(pack: ModuleStarterPackKey) {
             { id: 'cerrahi', label: 'Cerrahi & Sterilizasyon', color: '#0d9488' },
             { id: 'sarf', label: 'Tek Kullanımlık Sarf', color: '#15803d' },
           ]
-        : [
-            { id: 'ana_urun', label: 'Ana Kalem / Yedek Parça', color: '#2563eb' },
-            { id: 'sarf', label: 'Sarf Malzeme', color: '#0284c7' },
-            { id: 'ofis_ekipman', label: 'Ofis & Saha Malzemesi', color: '#15803d' },
-          ],
+        : GENERAL_STOCK_CATEGORIES,
       samples: [
         {
           name: isClinicStock

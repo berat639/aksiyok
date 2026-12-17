@@ -41,6 +41,178 @@ describe('Diagram Conditions & Actions — Full End-to-End Verification', () => 
     expect(evaluateConditionRule({ field: 'user_intent', operator: 'intent', value: 'fiyat öğrenmek' }, fields)).toBe(true)
   })
 
+  describe('Stok sorgulama akışı', () => {
+    const nodes: FlowNode[] = [
+      { id: 'start', type: 'START', position: { x: 0, y: 0 }, data: {} },
+      { id: 'product', type: 'FIELD', position: { x: 0, y: 0 }, data: { fieldName: 'stok__urun', fieldType: 'text', required: true } },
+      { id: 'lookup', type: 'CONDITION', position: { x: 0, y: 0 }, data: { conditionField: 'stok__urun', operator: 'existsInTable', sourceColumnId: 'product' } },
+      { id: 'ask_again', type: 'FIELD', position: { x: 0, y: 0 }, data: {
+        fieldName: 'stok_baska_urun', fieldType: 'boolean', required: true, description: 'Başka bir ürün sorgulamak ister misiniz?',
+        stockProductColumnId: 'product',
+        stockQuantityColumnId: 'quantity',
+        stockResponses: { available: 'Ürün stokta mevcut.', empty: 'Stokta yok.', unknown: 'Miktar bilinmiyor.', notFound: 'Ürün doğrulanamadı.' },
+      } },
+      { id: 'repeat', type: 'CONDITION', position: { x: 0, y: 0 }, data: {
+        conditionField: 'stok_baska_urun', operator: 'equals', conditionValue: 'true', stockRepeat: true,
+        stockProductField: 'stok__urun', stockProductColumnId: 'product', stockQuantityField: 'stok__miktar', stockQuantityColumnId: 'quantity',
+      } },
+      { id: 'end', type: 'END', position: { x: 0, y: 0 }, data: { message: 'İyi günler.' } },
+    ]
+    const edges = [
+      { id: '1', source: 'start', target: 'product' },
+      { id: '2', source: 'product', target: 'lookup' },
+      { id: '3', source: 'lookup', target: 'ask_again', sourceHandle: 'true' },
+      { id: '4', source: 'lookup', target: 'ask_again', sourceHandle: 'false' },
+      { id: '5', source: 'ask_again', target: 'repeat' },
+      { id: '6', source: 'repeat', target: 'product', sourceHandle: 'true' },
+      { id: '7', source: 'repeat', target: 'end', sourceHandle: 'false' },
+    ]
+    const flow: ConversationFlow = { id: 'stock', name: 'Stok', nodes, edges, isActive: true, createdAt: '', updatedAt: '' }
+
+    test('motor ve simülatör miktarı ve bulunamayan bilgiyi tutarlı aktarır', async () => {
+      const cases: Array<{ fields: Record<string, string>; text: string }> = [
+        { fields: { _col_exists__product: 'true', _col__quantity: '4' }, text: 'Güncel stok miktarı: 4' },
+        { fields: { _col_exists__product: 'true', _col__quantity: '0' }, text: 'Stokta yok' },
+        { fields: { _col_exists__product: 'true' }, text: 'Miktar bilinmiyor' },
+        { fields: { _col_exists__product: 'true', _col__quantity: '-1' }, text: 'Miktar bilinmiyor' },
+        { fields: { _col_exists__product: 'false' }, text: 'Ürün doğrulanamadı' },
+      ]
+      for (const item of cases) {
+        const fields = { stok__urun: 'Ürün', ...item.fields }
+        const engine = FlowEngine.fromMemory(flow, { initialFields: fields })
+        const result = await engine.accept({})
+        expect(result.next?.nodeId).toBe('ask_again')
+        expect(result.next?.prompt).toContain(item.text)
+        expect(result.next?.prompt).toContain('Başka bir ürün')
+        const simulation = await runFlowSimulationStep({ nodes, edges, fields, skipReply: true })
+        expect(simulation.currentNodeId).toBe('ask_again')
+        expect(simulation.nextInstruction).toContain(item.text)
+        expect((await engine.accept({ fields: { stok_baska_urun: 'hayır' } })).next?.nodeId).toBe('end')
+      }
+      expect(buildFlowNodePrompt(flow, nodes[3], {})).toContain('doğrulanamadı')
+      const customizedEnd: FlowNode = { ...nodes[3], data: { ...nodes[3].data, stockResponses: {
+        available: 'Özel stok mesajı.', empty: 'Tükendi.', unknown: 'Bilinmiyor.', notFound: 'Bulunamadı.',
+      } } }
+      expect(buildFlowNodePrompt(flow, customizedEnd, { _col_exists__product: 'true', _col__quantity: '4' })).toContain('Özel stok mesajı. Güncel stok miktarı: 4')
+      const legacyEnd: FlowNode = { id: 'old', type: 'END', position: { x: 0, y: 0 }, data: { message: 'Stok mevcut.', stockQuantityColumnId: 'quantity' } }
+      expect(buildFlowNodePrompt(flow, legacyEnd, { _col__quantity: '4' })).toContain('Güncel stok miktarı: 4')
+    })
+
+    test('evet yeni ürün sorar ve önceki sonuçları temizler', async () => {
+      const fields = { stok__urun: 'İlk ürün', stok__miktar: '4', _col__product: 'İlk ürün', _col_exists__product: 'true', _col__quantity: '4' }
+      const engine = FlowEngine.fromMemory(flow, { initialFields: fields })
+      expect((await engine.accept({})).next?.nodeId).toBe('ask_again')
+      const again = await engine.accept({ fields: { stok_baska_urun: 'evet' } })
+      expect(again.next?.nodeId).toBe('product')
+      expect(again.fields.stok__urun).toBeUndefined()
+      expect(again.fields._col__quantity).toBeUndefined()
+      const second = await engine.accept({ fields: { stok__urun: 'İkinci ürün', _col_exists__product: 'true', _col__quantity: '2' } })
+      expect(second.next?.nodeId).toBe('ask_again')
+      expect(second.next?.prompt).toContain('Güncel stok miktarı: 2')
+      const simulation = await runFlowSimulationStep({ nodes, edges, currentNodeId: 'ask_again', fields: { ...fields, stok_baska_urun: 'evet' }, skipReply: true })
+      expect(simulation.currentNodeId).toBe('product')
+      expect(simulation.fields.stok__urun).toBeUndefined()
+      expect(simulation.fields._col__quantity).toBeUndefined()
+      const unsure = await runFlowSimulationStep({ nodes, edges, currentNodeId: 'ask_again', fields: { ...fields, stok_baska_urun: 'belki' }, skipReply: true })
+      expect(unsure.currentNodeId).toBe('ask_again')
+      const finish = await runFlowSimulationStep({ nodes, edges, currentNodeId: 'ask_again', fields: { ...fields, stok_baska_urun: 'hayır' }, skipReply: true })
+      expect(finish.currentNodeId).toBe('end')
+      expect(finish.completed).toBe(true)
+    })
+
+    test('tek sorgu sonucu ürün adı ve miktarıyla akışı tamamlar', async () => {
+      const simpleNodes: FlowNode[] = [
+        { id: 'start', type: 'START', position: { x: 0, y: 0 }, data: {} },
+        { id: 'query', type: 'FIELD', position: { x: 0, y: 0 }, data: { fieldName: 'stok__urun', required: true } },
+        { id: 'lookup', type: 'CONDITION', position: { x: 0, y: 0 }, data: { conditionField: 'stok__urun', sourceColumnId: 'product', operator: 'existsInTable' } },
+        { id: 'end', type: 'END', position: { x: 0, y: 0 }, data: {
+          message: 'İyi günler.',
+          lookupResult: { matchColumnId: 'product', displayColumnId: 'product', fallbackColumnId: 'code', valueColumnId: 'quantity', displayLabel: 'Ürün', valueLabel: 'Mevcut stok' },
+        } },
+      ]
+      const simpleEdges = [
+        { id: '1', source: 'start', target: 'query' },
+        { id: '2', source: 'query', target: 'lookup' },
+        { id: '3', source: 'lookup', sourceHandle: 'true', target: 'end' },
+        { id: '4', source: 'lookup', sourceHandle: 'false', target: 'end' },
+      ]
+      const simpleFlow: ConversationFlow = { ...flow, nodes: simpleNodes, edges: simpleEdges }
+      for (const [quantity, message] of [['4', 'Mevcut stok: 4'], ['0', 'Mevcut stok: 0'], ['', 'Mevcut stok bilgisi bulunamadı']] as const) {
+        const fields = { stok__urun: 'STK-1', _col_exists__product: 'true', _col__product: 'Kalem', _col__quantity: quantity }
+        const result = await FlowEngine.fromMemory(simpleFlow, { initialFields: fields }).accept({})
+        expect(result.completed).toBe(true)
+        expect(result.next?.nodeId).toBe('end')
+        expect(result.next?.prompt).toContain(message)
+        const simulation = await runFlowSimulationStep({ nodes: simpleNodes, edges: simpleEdges, fields, skipReply: true })
+        expect(simulation.nextInstruction).toContain(message)
+        expect(simulation.completed).toBe(true)
+      }
+      const prompt = buildFlowNodePrompt(simpleFlow, simpleNodes[3], { _col_exists__product: 'true', _col__product: 'Kalem', _col__quantity: '4' })
+      expect(prompt).toContain('Ürün: Kalem.')
+      expect(prompt).not.toContain('Başka')
+      expect(buildFlowNodePrompt(simpleFlow, simpleNodes[3], { _col__code: 'STK-1', _col_exists__product: 'true', _col__quantity: '4' })).toContain('Ürün: STK-1.')
+      const missing = await FlowEngine.fromMemory(simpleFlow, { initialFields: { stok__urun: 'Bilinmeyen', _col_exists__product: 'false' } }).accept({})
+      expect(missing.completed).toBe(true)
+      expect(missing.next?.prompt).toContain('Ürün bulunamadı')
+    })
+
+    test('stok sonucu ve devam sorusunu ürün bulunsa da bulunmasa da bildirir', async () => {
+      const stockResult: FlowNode = {
+        id: 'stock_result',
+        type: 'FIELD',
+        position: { x: 0, y: 0 },
+        data: {
+          fieldName: 'baska_konu_var',
+          fieldType: 'boolean',
+          description: 'Başka bir konuda yardımcı olabilir miyim?',
+          lookupResult: {
+            matchColumnId: 'product',
+            displayColumnId: 'product',
+            fallbackColumnId: 'code',
+            valueColumnId: 'quantity',
+            displayLabel: 'Ürün',
+            valueLabel: 'Mevcut stok miktarı',
+          },
+        },
+      }
+      const resultFlow: ConversationFlow = {
+        ...flow,
+        nodes: [nodes[0], stockResult, nodes[5]],
+        edges: [{ id: 'start_result', source: 'start', target: 'stock_result' }, { id: 'result_end', source: 'stock_result', target: 'end' }],
+      }
+      const cases: Array<{ fields: Record<string, string>; expected: string }> = [
+        {
+          fields: { _col_exists__product: 'true', _col__product: 'Kalem', _col__quantity: '4' },
+          expected: 'Ürün: Kalem. Mevcut stok miktarı: 4. Başka bir konuda yardımcı olabilir miyim?',
+        },
+        {
+          fields: { _col_exists__product: 'false' },
+          expected: 'Ürün bulunamadı. Başka bir konuda yardımcı olabilir miyim?',
+        },
+      ]
+
+      for (const { fields, expected } of cases) {
+        const engine = FlowEngine.fromMemory(resultFlow, { initialFields: fields })
+        const engineResult = await engine.accept({})
+        expect(engineResult.next?.nodeId).toBe('stock_result')
+        expect(engineResult.next?.prompt).toBe(expected)
+        expect((await engine.accept({ fields: { baska_konu_var: 'evet' } })).next?.nodeId).toBe('stock_result')
+        expect((await engine.accept({ fields: { baska_konu_var: 'hayır' } })).completed).toBe(true)
+
+        const simulation = await runFlowSimulationStep({
+          nodes: resultFlow.nodes,
+          edges: resultFlow.edges,
+          fields,
+          skipReply: true,
+        })
+        expect(simulation.nextInstruction).toContain(expected)
+        const next = { nodes: resultFlow.nodes, edges: resultFlow.edges, currentNodeId: 'stock_result', skipReply: true }
+        expect((await runFlowSimulationStep({ ...next, fields: { baska_konu_var: 'evet' } })).completed).toBe(false)
+        expect((await runFlowSimulationStep({ ...next, fields: { baska_konu_var: 'hayır' } })).completed).toBe(true)
+      }
+    })
+  })
+
   test('evaluates compound AND / OR condition groups and system variables', () => {
     const condNode: FlowNode = {
       id: 'cond_vip_or_urgent',

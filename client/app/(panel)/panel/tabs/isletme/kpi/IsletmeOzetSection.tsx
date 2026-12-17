@@ -2,18 +2,21 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Building2, ChevronDown, Clock, MapPin, Plus, RefreshCw } from 'lucide-react'
+import { toast } from 'react-hot-toast'
 import {
   formatDayHours,
   loadOfferings,
   type BusinessProfile,
 } from '@/lib/business-profile'
 import depth from '@/styles/clinic-depth.module.css'
+import { kpiChartOptions } from '@/lib/kpi-chart-options'
 import InfoTooltip from '../../../../../admin/components/ui/InfoTooltip'
 import { BusinessPackageCard } from './BusinessPackageCard'
 import { KpiBuilderModal } from './KpiBuilderModal'
 import { KpiCard } from './KpiCard'
 import type {
   KpiCardConfig,
+  KpiChartType,
   KpiMetric,
   KpiSourceDescriptor,
 } from './kpi-types'
@@ -77,7 +80,9 @@ function onlyVisualChanged(prev: KpiCardConfig | undefined, next: KpiCardConfig)
     prev.dateRange === next.dateRange &&
     (prev.filterColumnId ?? null) === (next.filterColumnId ?? null) &&
     (prev.filterValue ?? null) === (next.filterValue ?? null) &&
-    (prev.targetValue ?? null) === (next.targetValue ?? null)
+    (prev.targetValue ?? null) === (next.targetValue ?? null) &&
+    (prev.alert?.operator ?? null) === (next.alert?.operator ?? null) &&
+    (prev.alert?.threshold ?? null) === (next.alert?.threshold ?? null)
   )
 }
 
@@ -92,7 +97,13 @@ export default function IsletmeOzetSection({
   const [sources, setSources] = useState<KpiSourceDescriptor[]>(initialCache?.sources ?? [])
   const [presets, setPresets] = useState<KpiCardConfig[]>(initialCache?.presets ?? [])
   const [cards, setCards] = useState<KpiCardConfig[]>(initialCache?.cards ?? [])
-  const [metricsById, setMetricsById] = useState<Record<string, KpiMetric>>(initialCache?.metricsById ?? {})
+  const cardsRef = useRef(cards)
+  const [metricsById, setMetricsById] = useState<Record<string, KpiMetric>>(() => {
+    const metrics = { ...initialCache?.metricsById }
+    for (const card of initialCache?.cards ?? []) if (card.alert) delete metrics[card.id]
+    return metrics
+  })
+  const saving = useRef(false)
   const [loading, setLoading] = useState(!initialCache)
   const [refreshing, setRefreshing] = useState(false)
   const [builderOpen, setBuilderOpen] = useState(false)
@@ -148,7 +159,7 @@ export default function IsletmeOzetSection({
   )
 
   const evaluateSubset = useCallback(
-    async (subset: KpiCardConfig[], allCards: KpiCardConfig[]) => {
+    async (subset: KpiCardConfig[]) => {
       const offerings = loadOfferings(scope)
       const localUpdates: Record<string, KpiMetric> = {}
       const remoteSubset: KpiCardConfig[] = []
@@ -157,10 +168,23 @@ export default function IsletmeOzetSection({
         else remoteSubset.push(c)
       }
 
+      const currentUpdates = (updates: Record<string, KpiMetric>) => {
+        const valid: Record<string, KpiMetric> = {}
+        for (const card of subset) {
+          const current = cardsRef.current.find(item => item.id === card.id)
+          const metric = updates[card.id]
+          if (current && metric && onlyVisualChanged(card, current)) {
+            valid[card.id] = { ...metric, title: current.title, chip: current.chip ?? metric.chip,
+              icon: current.icon ?? metric.icon, defaultChart: current.chart }
+          }
+        }
+        return valid
+      }
+
       if (remoteSubset.length === 0) {
         setMetricsById((prev) => {
-          const next = { ...prev, ...localUpdates }
-          writeCachedSummary(scope, { sources, presets, cards: allCards, metricsById: next })
+          const next = { ...prev, ...currentUpdates(localUpdates) }
+          writeCachedSummary(scope, { sources, presets, cards: cardsRef.current, metricsById: next })
           return next
         })
         return
@@ -173,15 +197,23 @@ export default function IsletmeOzetSection({
           credentials: 'include',
           body: JSON.stringify({ cards: remoteSubset, refresh: true }),
         })
-        const data = res.ok ? await res.json() : null
+        if (!res.ok) throw new Error('Kart değerleri alınamadı.')
+        const data = await res.json()
+        if (remoteSubset.some(card => card.alert && !data.metrics?.[card.id])) {
+          toast.error('Bazı uyarıların değeri alınamadı.', { id: 'kpi-evaluation' })
+        }
         setMetricsById((prev) => {
-          const next = { ...prev, ...(data?.metrics || {}), ...localUpdates }
-          writeCachedSummary(scope, { sources, presets, cards: allCards, metricsById: next })
+          const next = { ...prev, ...currentUpdates({ ...(data?.metrics || {}), ...localUpdates }) }
+          writeCachedSummary(scope, { sources, presets, cards: cardsRef.current, metricsById: next })
           return next
         })
-      } catch {
+      } catch (error) {
+        console.error('Kart değerleri alınamadı.', error)
+        if (remoteSubset.some(card => card.alert)) {
+          toast.error('Uyarılar güncellenemedi.', { id: 'kpi-evaluation' })
+        }
         if (Object.keys(localUpdates).length > 0) {
-          setMetricsById((prev) => ({ ...prev, ...localUpdates }))
+          setMetricsById((prev) => ({ ...prev, ...currentUpdates(localUpdates) }))
         }
       }
     },
@@ -189,7 +221,7 @@ export default function IsletmeOzetSection({
   )
 
   const liveCards = useMemo(
-    () => cards.filter((c) => c.sourceId === 'builtin:assistant_live' || c.sourceId === 'builtin:ai_usage'),
+    () => cards.filter((c) => c.alert || c.sourceId === 'builtin:assistant_live' || c.sourceId === 'builtin:ai_usage'),
     [cards]
   )
 
@@ -197,7 +229,7 @@ export default function IsletmeOzetSection({
     if (liveCards.length === 0) return
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      void evaluateSubset(liveCards, cards)
+      void evaluateSubset(liveCards)
     }, 5000)
     return () => window.clearInterval(timer)
   }, [liveCards, cards, evaluateSubset])
@@ -208,11 +240,8 @@ export default function IsletmeOzetSection({
       else if (!readCachedSummary(scope)) setLoading(true)
 
       try {
-        const res = await fetch(
-          isManual ? '/api/dynamic-tables/kpi/bootstrap?refresh=1' : '/api/dynamic-tables/kpi/bootstrap',
-          { credentials: 'include' }
-        )
-        if (!res.ok) return
+        const res = await fetch('/api/dynamic-tables/kpi/bootstrap?refresh=1', { credentials: 'include' })
+        if (!res.ok) throw new Error('Analiz verileri alınamadı.')
         const data = await res.json()
 
         const offerings = loadOfferings(scope)
@@ -269,6 +298,7 @@ export default function IsletmeOzetSection({
 
         setSources(allSources)
         setPresets(allPresets)
+        cardsRef.current = resolvedCards
         setCards(resolvedCards)
         setMetricsById(nextMetrics)
         writeCachedSummary(scope, {
@@ -277,6 +307,9 @@ export default function IsletmeOzetSection({
           cards: resolvedCards,
           metricsById: nextMetrics,
         })
+      } catch (error) {
+        console.error('Analiz verileri alınamadı.', error)
+        toast.error('Analiz verileri güncellenemedi.')
       } finally {
         setLoading(false)
         setRefreshing(false)
@@ -290,8 +323,33 @@ export default function IsletmeOzetSection({
   }, [loadBootstrap])
 
   const persistCards = useCallback(
-    (next: KpiCardConfig[], nextMetrics?: Record<string, KpiMetric>) => {
+    async (next: KpiCardConfig[], nextMetrics?: Record<string, KpiMetric>) => {
+      if (saving.current) {
+        toast.error('Önceki kayıt işleminin bitmesini bekleyin.')
+        return false
+      }
+      saving.current = true
+      try {
+        const res = await fetch('/api/dynamic-tables/kpi/cards', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ cards: next }),
+        })
+        if (!res.ok) {
+          toast.error(res.status === 400 && next.length > 24 ? 'En fazla 24 analiz kartı kaydedebilirsiniz.' : 'Kartlar kaydedilemedi.')
+          return false
+        }
+      } catch (error) {
+        console.error('Kartlar kaydedilemedi.', error)
+        toast.error('Kartlar kaydedilemedi. Bağlantınızı kontrol edin.')
+        return false
+      } finally {
+        saving.current = false
+      }
+      cardsRef.current = next
       setCards(next)
+      if (nextMetrics) setMetricsById(nextMetrics)
       saveLocalKpiCards(next, scope)
       writeCachedSummary(scope, {
         sources,
@@ -299,23 +357,16 @@ export default function IsletmeOzetSection({
         cards: next,
         metricsById: nextMetrics ?? metricsById,
       })
-      fetch('/api/dynamic-tables/kpi/cards', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ cards: next }),
-      }).catch(() => { })
+      return true
     },
     [scope, sources, presets, metricsById]
   )
 
   const handleSaveCard = useCallback(
-    (card: KpiCardConfig) => {
+    async (card: KpiCardConfig) => {
       const prevCard = cards.find((c) => c.id === card.id)
       const next = prevCard ? cards.map((c) => (c.id === card.id ? card : c)) : [...cards, card]
       const existingMetric = metricsById[card.id]
-
-      closePopover()
 
       // Sadece grafik görünümü/başlık/renk değiştiyse anında (0ms) güncelle
       if (existingMetric && onlyVisualChanged(prevCard, card)) {
@@ -327,25 +378,46 @@ export default function IsletmeOzetSection({
           defaultChart: card.chart,
         }
         const nextMetrics = { ...metricsById, [card.id]: updatedMetric }
-        setMetricsById(nextMetrics)
-        persistCards(next, nextMetrics)
+        if (await persistCards(next, nextMetrics)) closePopover()
         return
       }
 
-      persistCards(next)
-      void evaluateSubset([card], next)
+      const nextMetrics = { ...metricsById }
+      delete nextMetrics[card.id]
+      if (await persistCards(next, nextMetrics)) {
+        closePopover()
+        void evaluateSubset([card])
+      }
     },
     [cards, metricsById, persistCards, evaluateSubset, closePopover]
   )
 
   const handleQuickAddPreset = useCallback(
-    (preset: KpiCardConfig) => {
-      if (cards.some((c) => c.id === preset.id)) return
-      const next = [...cards, preset]
-      persistCards(next)
-      void evaluateSubset([preset], next)
+    async (presetsToAdd: KpiCardConfig[]) => {
+      const additions = presetsToAdd.filter(preset => !cards.some(card => card.id === preset.id))
+      if (additions.length === 0) return true
+      const next = [...cards, ...additions]
+      const saved = await persistCards(next)
+      if (saved) void evaluateSubset(additions)
+      return saved
     },
     [cards, persistCards, evaluateSubset]
+  )
+
+  const handleChangeChart = useCallback(
+    async (cardId: string, chart: KpiChartType) => {
+      const card = cards.find(item => item.id === cardId)
+      if (!card || !kpiChartOptions(card, sources.find(source => source.id === card.sourceId)).includes(chart)) {
+        toast.error('Kart veya grafik görünümü bulunamadı.')
+        return false
+      }
+      if (card.chart === chart) return true
+      const next = cards.map(item => item.id === cardId ? { ...item, chart } : item)
+      const metric = metricsById[cardId]
+      const nextMetrics = metric ? { ...metricsById, [cardId]: { ...metric, defaultChart: chart } } : undefined
+      return persistCards(next, nextMetrics)
+    },
+    [cards, metricsById, persistCards, sources]
   )
 
   const handleRemoveCard = useCallback(
@@ -354,8 +426,7 @@ export default function IsletmeOzetSection({
       const next = cards.filter((c) => c.id !== cardId)
       const nextMetrics = { ...metricsById }
       delete nextMetrics[cardId]
-      setMetricsById(nextMetrics)
-      persistCards(next, nextMetrics)
+      void persistCards(next, nextMetrics)
     },
     [cards, metricsById, persistCards, editingCard?.id, closePopover]
   )
@@ -379,7 +450,6 @@ export default function IsletmeOzetSection({
     return day ? formatDayHours(day) : '—'
   }, [profile.hours])
 
-  const existingIds = useMemo(() => new Set(cards.map((c) => c.id)), [cards])
   const statCards = useMemo(() => cards.filter((c) => c.chart === 'number' && Boolean(metricsById[c.id])), [cards, metricsById])
   const chartCards = useMemo(() => cards.filter((c) => c.chart !== 'number' && Boolean(metricsById[c.id])), [cards, metricsById])
   const extraCount = profile.extraBusinesses?.length ?? 0
@@ -406,9 +476,9 @@ export default function IsletmeOzetSection({
           <div style={{ minWidth: 0 }}>
             <div className={s.bizTitleRow}>
               <h3 className={s.bizName}>{profile.name}</h3>
-              {profile.primaryCategory && (
+              {/* {profile.primaryCategory && (
                 <span className={s.bizCatPill}>{profile.primaryCategory}</span>
-              )}
+              )} */}
               {extraCount > 0 && (
                 <span className={s.bizCatPill}>+{extraCount} şube</span>
               )}
@@ -481,6 +551,7 @@ export default function IsletmeOzetSection({
             <KpiCard
               key={card.id}
               metric={metricsById[card.id]}
+              alertCard={card.alert ? card : undefined}
               chart={card.chart}
               isEditing={builderOpen && editingCard?.id === card.id}
               onEdit={(anchor) => handleOpenEdit(card, anchor)}
@@ -518,6 +589,7 @@ export default function IsletmeOzetSection({
               <KpiCard
                 key={card.id}
                 metric={metricsById[card.id]}
+                alertCard={card.alert ? card : undefined}
                 chart={card.chart}
                 isEditing={builderOpen && editingCard?.id === card.id}
                 onEdit={(anchor) => handleOpenEdit(card, anchor)}
@@ -535,10 +607,11 @@ export default function IsletmeOzetSection({
         sources={sources}
         presets={presets}
         editing={editingCard}
-        existingIds={existingIds}
+        existingCards={cards}
         onClose={closePopover}
         onSave={handleSaveCard}
         onQuickAddPreset={handleQuickAddPreset}
+        onChangeChart={handleChangeChart}
       />
     </div>
   )

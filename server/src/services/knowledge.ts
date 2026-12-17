@@ -4,8 +4,9 @@
 import { embedText as ragEmbedText, retrieveTopK } from '../rag'
 import { searchByText } from '../db/repositories/knowledge'
 import { listDoctors } from '../db/repositories/dental'
-import { getClinicWorkingHours } from '../db/repositories/settings'
+import { getClinicWorkingHours, getSetting } from '../db/repositories/settings'
 import { currentBusinessTemplate, currentClinicId } from '../tenancy/context'
+import { businessProfileContext, getBusinessProfile } from './business-profile'
 
 export type KnowledgeSearchResult = {
   id?: string
@@ -31,6 +32,11 @@ const META_DIALOGUE_DOC_TITLE_RE =
 const ROSTER_CACHE_TTL_MS = 60_000
 const rosterCache = new Map<string, { text: string; expiresAt: number }>()
 
+export function invalidateClinicRosterCache(clinicId: string): void {
+  rosterCache.delete(`${clinicId}:dental`)
+  rosterCache.delete(`${clinicId}:general`)
+}
+
 /**
  * Veritabanındaki aktif hekim kadrosunu (isim ve uzmanlık/branş) ve klinik çalışma
  * saatlerini canlı olarak okur; hem sistem promptunda hem de searchKnowledgeBase aracında kullanılır.
@@ -48,20 +54,21 @@ export async function buildClinicRosterAndHoursText(explicitClinicId?: string): 
   }
 
   try {
-    const [doctors, workingHours] = await Promise.all([
+    const [doctors, workingHours, profile] = await Promise.all([
       listDoctors().catch(() => []),
       getClinicWorkingHours(clinicId).catch(() => null),
+      getBusinessProfile(clinicId),
     ])
 
     const lines: string[] = []
 
-    if (workingHours) {
+    if (workingHours && !profile) {
       const openDays = Array.isArray(workingHours.workingDays) && workingHours.workingDays.length > 0
         ? workingHours.workingDays.map(d => DAY_NAMES_TR[d] || '').filter(Boolean).join(', ')
         : 'Pazartesi - Cumartesi'
       lines.push(
         isDental
-          ? `Klinik Çalışma Günleri ve Saatleri: ${openDays} günleri ${workingHours.startTime} - ${workingHours.endTime} saatleri arasında hizmet vermektedir.`
+          ? `İşletme Çalışma Günleri ve Saatleri: ${openDays} günleri ${workingHours.startTime} - ${workingHours.endTime} saatleri arasında hizmet vermektedir.`
           : `İşletme Çalışma Günleri ve Saatleri: ${openDays} günleri ${workingHours.startTime} - ${workingHours.endTime} saatleri arasında hizmet vermektedir.`,
       )
     }
@@ -77,7 +84,7 @@ export async function buildClinicRosterAndHoursText(explicitClinicId?: string): 
         .join('\n')
       lines.push(
         isDental
-          ? `Kliniğimizde Görev Yapan Hekimlerimiz (${doctors.length} Hekim):\n${docList}`
+          ? `İşletmemizde Görev Yapan Hekimlerimiz (${doctors.length} Hekim):\n${docList}`
           : `İşletmemizde Görev Yapan Ekip Üyelerimiz (${doctors.length} Çalışan):\n${docList}`,
       )
     }
@@ -85,7 +92,8 @@ export async function buildClinicRosterAndHoursText(explicitClinicId?: string): 
     const text = lines.join('\n\n')
     rosterCache.set(cacheKey, { text, expiresAt: Date.now() + ROSTER_CACHE_TTL_MS })
     return text
-  } catch {
+  } catch (err) {
+    console.error('[Knowledge] Ekip ve çalışma saatleri okunamadı:', err)
     return ''
   }
 }
@@ -106,6 +114,18 @@ export async function searchKnowledge(
   const seenIds = new Set<string>()
   const isDoctorOrClinicQuery = DOCTOR_OR_CLINIC_QUERY_RE.test(query)
 
+  try {
+    const isWhatsApp = opts.direction === 'whatsapp' || opts.channel === 'whatsapp'
+    const includeMap = !isWhatsApp || (await getSetting('ai.whatsapp.allow_location_sharing')) !== 'false'
+    const profileText = await businessProfileContext(undefined, includeMap)
+    if (profileText) {
+      seenIds.add('__business_profile__')
+      allResults.push({ id: '__business_profile__', documentName: 'Genel İşletme Bilgileri', chunkText: profileText, score: 2 })
+    }
+  } catch (err) {
+    console.error('[Knowledge] Genel işletme bilgileri okunamadı:', err)
+  }
+
   // 0. Hekim / doktor / branş / çalışma saati sorgularında DB'deki canlı hekim ve mesai bilgisini en üste ekle
   if (isDoctorOrClinicQuery) {
     try {
@@ -115,7 +135,7 @@ export async function searchKnowledge(
         allResults.push({
           id: '__live_clinic_roster__',
           documentName: currentBusinessTemplate() === 'dental_clinic'
-            ? 'Klinik Hekim Kadrosu ve Çalışma Saatleri'
+            ? 'İşletme Hekim Kadrosu ve Çalışma Saatleri'
             : 'İşletme Ekip Kadrosu ve Çalışma Saatleri',
           chunkText: liveRosterText,
           score: 0.99,
@@ -159,13 +179,13 @@ export async function searchKnowledge(
   }
 
   // Eğer hiçbir RAG sonucu bulunamadıysa ve henüz canlı klinik özeti eklenmediyse fallback olarak ekle
-  if (allResults.length === 0 && !seenIds.has('__live_clinic_roster__')) {
+  if (!allResults.some(result => result.id !== '__business_profile__') && !seenIds.has('__live_clinic_roster__')) {
     const liveRosterText = await buildClinicRosterAndHoursText().catch(() => '')
     if (liveRosterText) {
       allResults.push({
         id: '__live_clinic_roster__',
         documentName: currentBusinessTemplate() === 'dental_clinic'
-          ? 'Klinik Hekim Kadrosu ve Çalışma Saatleri'
+          ? 'İşletme Hekim Kadrosu ve Çalışma Saatleri'
           : 'İşletme Ekip Kadrosu ve Çalışma Saatleri',
         chunkText: liveRosterText,
         score: 0.85,

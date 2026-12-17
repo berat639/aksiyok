@@ -21,6 +21,7 @@ interface RowDetailDrawerProps {
   allTables: DynamicTableDef[]
   hasAppointmentLink: boolean
   canManageSchema?: boolean
+  readOnly?: boolean
   onClose: () => void
   onRowMutated: () => void
   onNavigateToRow: (tableId: string, rowId: string) => void
@@ -55,6 +56,7 @@ export default function RowDetailDrawer({
   allTables,
   hasAppointmentLink,
   canManageSchema = false,
+  readOnly = false,
   onClose,
   onRowMutated,
   onNavigateToRow,
@@ -91,6 +93,7 @@ export default function RowDetailDrawer({
       return
     }
     let active = true
+    setDetail(null)
     setLoading(true)
     fetch(`/api/dynamic-tables/rows/${rowId}/detail`)
       .then((r) => r.json())
@@ -115,7 +118,7 @@ export default function RowDetailDrawer({
 
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
-    if (saving) return
+    if (saving || readOnly) return
 
     const relationIdsPayload: Record<string, string[]> = {}
     for (const col of table.columns) {
@@ -250,7 +253,7 @@ export default function RowDetailDrawer({
             </div>
             <div style={{ overflow: 'hidden', minWidth: 0 }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--pc-tint-fg)' }}>
-                {table.name} — {isCreatingNew ? 'Yeni Kayıt Ekle' : 'Kayıt Düzenle'}
+                {table.name} — {isCreatingNew ? 'Yeni Kayıt Ekle' : readOnly ? 'Kayıt Detayı' : 'Kayıt Düzenle'}
               </div>
               <div
                 style={{
@@ -262,7 +265,7 @@ export default function RowDetailDrawer({
                   whiteSpace: 'nowrap',
                 }}
               >
-                {isCreatingNew ? `Yeni ${table.name} Kaydı` : detail?.row?.displayTitle || 'Yükleniyor…'}
+                {isCreatingNew ? `Yeni ${table.name} Kaydı` : detail?.row?.displayTitle || (loading ? 'Yükleniyor…' : 'Kayıt bilgisi alınamadı.')}
               </div>
             </div>
           </div>
@@ -319,9 +322,12 @@ export default function RowDetailDrawer({
                         {FIELD_TYPE_META[col.fieldType].label}
                       </span>
                     </div>
+                    {isCreatingNew && col.config?.autoStockCode && (
+                      <span style={{ fontSize: 11, color: 'var(--foreground-3)' }}>Boş bırakılırsa otomatik oluşturulur.</span>
+                    )}
                     <DynamicFieldInput
-                      mode="form"
-                      autoFocusField={idx === 0}
+                      mode={readOnly ? 'readonly' : 'form'}
+                      autoFocusField={!readOnly && idx === 0}
                       column={col}
                       value={draftValues[col.id]}
                       onChange={(nextVal) =>
@@ -333,7 +339,7 @@ export default function RowDetailDrawer({
                         setDraftRelations((prev) => ({ ...prev, [col.id]: summaries }))
                       }
                       onNavigateToRow={onNavigateToRow}
-                      onEnterSubmit={() => void handleSave()}
+                      onEnterSubmit={readOnly ? undefined : () => void handleSave()}
                     />
                   </div>
                 ))}
@@ -443,7 +449,7 @@ export default function RowDetailDrawer({
           }}
         >
           <div>
-            {!isCreatingNew && canManageSchema && detail?.row && !confirmDelete && (
+            {!readOnly && !isCreatingNew && canManageSchema && detail?.row && !confirmDelete && (
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
@@ -455,7 +461,7 @@ export default function RowDetailDrawer({
                 <span>Sil</span>
               </button>
             )}
-            {!isCreatingNew && canManageSchema && detail?.row && confirmDelete && (
+            {!readOnly && !isCreatingNew && canManageSchema && detail?.row && confirmDelete && (
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <button
                   type="button"
@@ -490,9 +496,9 @@ export default function RowDetailDrawer({
               className={depth.btn}
               style={{ minHeight: 32, padding: '5px 12px', fontSize: 12 }}
             >
-              İptal
+              {readOnly ? 'Kapat' : 'İptal'}
             </button>
-            <button
+            {!readOnly && <button
               type="submit"
               disabled={saving || loading}
               className={depth.btnPrimary}
@@ -506,7 +512,7 @@ export default function RowDetailDrawer({
                     ? 'Kaydı Oluştur'
                     : 'Değişiklikleri Kaydet'}
               </span>
-            </button>
+            </button>}
           </div>
         </div>
       </form>

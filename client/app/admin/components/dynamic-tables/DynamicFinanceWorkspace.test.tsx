@@ -470,7 +470,7 @@ describe('DynamicFinanceWorkspace & Canonical Finance UI Locks', () => {
     expect(text).not.toContain('Giderler & Masraflar')
   })
 
-  it('Quick Entry modal supports universal categories/methods, live KDV & FX preview, and submits pre-accounting fields', async () => {
+  it('hızlı kayıtta temel ve ek bilgiler ayrı gösterilir, vergi ve belge bilgileri korunur', async () => {
     let postedBody: Record<string, unknown> | null = null
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -505,7 +505,15 @@ describe('DynamicFinanceWorkspace & Canonical Finance UI Locks', () => {
     })
     await flushAsync()
 
-    // Universal categories & payment methods (no sector-specific 'Sigorta / Kurum')
+    const dialog = container.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('input[placeholder="0,00"]')).toBeTruthy()
+    expect(dialog.querySelector('select option[value="USD"]')).toBeNull()
+    const toggleBtn = Array.from(dialog.querySelectorAll('button')).find((b) =>
+      (b.textContent || '').includes('Diğer bilgiler')
+    )!
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => { toggleBtn.click() })
+
     const modalText = container.textContent || ''
     expect(modalText).toContain('Ürün / Mal Satışı')
     expect(modalText).toContain('Hizmet / İşlem Geliri')
@@ -539,25 +547,17 @@ describe('DynamicFinanceWorkspace & Canonical Finance UI Locks', () => {
     expect(container.textContent || '').toContain('1.000')
     expect(container.textContent || '').toContain('200')
 
-    // Switching currency to USD reveals Döviz Kuru input immediately without opening accordion
+    // Switching currency to USD requires an exchange rate instead of showing a guessed TL equivalent.
     await act(async () => {
       setInputValue(currencySelect, 'USD')
     })
     expect(container.querySelector('input[placeholder="Örn: 38.50"]')).toBeTruthy()
+    expect(dialog.textContent).not.toContain('TL Karşılığı:')
 
-    // Switch back to TRY, expand optional accounting section, enter doc no + VKN, and submit
+    // Switch back to TRY, enter doc no + VKN, and submit
     await act(async () => {
       setInputValue(currencySelect, 'TRY')
     })
-    const toggleBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      (b.textContent || '').includes('Belge & Ön Muhasebe Bilgileri')
-    )
-    expect(toggleBtn).toBeTruthy()
-    await act(async () => {
-      toggleBtn!.click()
-    })
-    await flushAsync()
-
     const docInput = container.querySelector(
       'input[placeholder*="GIB2026"]'
     ) as HTMLInputElement
@@ -573,6 +573,9 @@ describe('DynamicFinanceWorkspace & Canonical Finance UI Locks', () => {
       setInputValue(docInput, 'GIB2026000000123')
       setInputValue(taxInput, '1234567890')
     })
+    await act(async () => { toggleBtn.click() })
+    expect(dialog.textContent).toContain('%20 KDV')
+    expect(dialog.textContent).toContain('Belge bilgisi eklendi')
 
     const form = container.querySelector('form')!
     await act(async () => {
@@ -593,6 +596,101 @@ describe('DynamicFinanceWorkspace & Canonical Finance UI Locks', () => {
       counterpartyTaxId: '1234567890',
       method: 'nakit',
       category: 'hizmet_geliri',
+    })
+  })
+
+  it('giderde vade ve gizli döviz kuru doğrulamasını korur', async () => {
+    let postedBody: Record<string, unknown> | null = null
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/dynamic-tables/schema')) return Response.json(SAMPLE_SCHEMA)
+      if (url.includes('/api/dynamic-tables/finance/overview')) return Response.json(makeOverviewResponse())
+      if (url.includes('/api/dynamic-tables/finance/quick-entry')) {
+        postedBody = JSON.parse(String(init?.body))
+        return Response.json({ id: 'new' })
+      }
+      return Response.json({})
+    }) as any
+    await act(async () => root.render(<DynamicFinanceWorkspace />))
+    await flushAsync()
+    const add = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Gider / Masraf Ekle'))!
+    await act(async () => add.click())
+    const dialog = container.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Gider Ekle')
+    const amount = dialog.querySelector<HTMLInputElement>('input[placeholder="0,00"]')!
+    const status = Array.from(dialog.querySelectorAll('select')).find(sel =>
+      Array.from(sel.options).some(option => option.value === 'pending'))!
+    await act(async () => {
+      setInputValue(amount, '250')
+      setInputValue(status, 'pending')
+    })
+    expect(dialog.querySelector('[aria-label="Planlanan vade tarihi"]')).toBeTruthy()
+    const details = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.includes('Diğer bilgiler'))!
+    await act(async () => details.click())
+    const currency = Array.from(dialog.querySelectorAll('select')).find(sel =>
+      Array.from(sel.options).some(option => option.value === 'USD'))!
+    await act(async () => setInputValue(currency, 'USD'))
+    await act(async () => details.click())
+    expect(dialog.textContent).toContain('Para birimi: USD')
+    await act(async () => dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(postedBody).toBeNull()
+    expect(details.getAttribute('aria-expanded')).toBe('true')
+    const rate = dialog.querySelector<HTMLInputElement>('input[placeholder="Örn: 38.50"]')!
+    await act(async () => setInputValue(rate, '35.5'))
+    const taxId = dialog.querySelector<HTMLInputElement>('input[placeholder="10 haneli VKN veya 11 haneli TCKN"]')!
+    await act(async () => setInputValue(taxId, '123'))
+    await act(async () => details.click())
+    await act(async () => dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(postedBody).toBeNull()
+    expect(details.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => setInputValue(dialog.querySelector('input[placeholder="10 haneli VKN veya 11 haneli TCKN"]')!, '1234567890'))
+    await act(async () => dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await flushAsync()
+    expect(postedBody).toMatchObject({
+      entryType: 'expense', amount: 250, status: 'pending', currency: 'USD', exchangeRate: 35.5,
+      counterpartyTaxId: '1234567890',
+    })
+  })
+
+  it('tahsilat al ile kişi ve bekleyen tutarı doldurur, bağlı hizmeti kaydeder', async () => {
+    let postedBody: Record<string, unknown> | null = null
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/dynamic-tables/schema')) return Response.json(SAMPLE_SCHEMA)
+      if (url.includes('/api/dynamic-tables/finance/overview')) return Response.json(makeOverviewResponse({
+        personGroups: [{
+          key: 'p1', personRowId: 'p1', personName: 'Örnek Kişi', paidTotal: 0,
+          pendingTotal: 300, paidCount: 0, pendingCount: 1, totalCount: 1, lastDate: '2026-11-22',
+        }],
+        quickEntryRelations: {
+          personTable: { id: 'people', name: 'Kişiler', rows: [{ id: 'p1', displayTitle: 'Örnek Kişi' }] },
+          serviceTable: { id: 'services', name: 'Hizmetler', rows: [{ id: 's1', displayTitle: 'Bakım', suggestedAmount: 450 }] },
+        },
+      }))
+      if (url.includes('/api/dynamic-tables/finance/quick-entry')) {
+        postedBody = JSON.parse(String(init?.body))
+        return Response.json({ id: 'new' })
+      }
+      return Response.json({})
+    }) as any
+    await act(async () => root.render(<DynamicFinanceWorkspace />))
+    await flushAsync()
+    const receive = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Tahsilat Al'))!
+    await act(async () => receive.click())
+    const dialog = container.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector<HTMLInputElement>('input[placeholder="0,00"]')?.value).toBe('300')
+    expect(dialog.textContent).toContain('İlgili kayıt seçildi')
+    const details = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.includes('Diğer bilgiler'))!
+    await act(async () => details.click())
+    const service = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.includes('Bakım'))!
+    await act(async () => service.click())
+    expect(service.getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.querySelector<HTMLInputElement>('input[placeholder="0,00"]')?.value).toBe('450')
+    await act(async () => details.click())
+    await act(async () => dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await flushAsync()
+    expect(postedBody).toMatchObject({
+      entryType: 'income', amount: 450, counterpartyName: 'Örnek Kişi', personRowId: 'p1', serviceRowIds: ['s1'],
     })
   })
 

@@ -41,13 +41,13 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 
 export class EvolutionError extends Error {
   constructor(public status: number, public uncertain = false) {
-    super(uncertain ? 'Gönderim sonucu doğrulanamadı; kontrol gerekli.' : `Evolution API hatası (${status}).`)
+    super(uncertain ? 'Gönderim sonucu doğrulanamadı; kontrol gerekli.' : `WhatsApp bağlantı hatası (${status}).`)
   }
 }
 export function validateEvolutionUrl(value: string): string {
   const url = new URL(value)
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error('Geçerli bir HTTP/HTTPS Evolution sunucu adresi girin.')
+    throw new Error('Geçerli bir HTTP/HTTPS WhatsApp sunucu adresi girin.')
   }
   return url.toString().replace(/\/+$/, '')
 }
@@ -144,7 +144,7 @@ export async function requestEvolutionQr(creds: WhatsAppCredentials, attempts = 
       }
     }
     if (result.error === true) {
-      if (attempt === attempts - 1) throw new Error('Evolution instance bağlantısı henüz hazır değil. Birkaç saniye sonra yeniden deneyin.')
+      if (attempt === attempts - 1) throw new Error('WhatsApp bağlantısı henüz hazır değil. Birkaç saniye sonra yeniden deneyin.')
     } else {
       connectionState = evolutionConnectionState(result)
       const rAny = result as any

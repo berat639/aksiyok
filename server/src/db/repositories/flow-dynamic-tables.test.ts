@@ -6,10 +6,16 @@ import { runWithTenantContext } from '../../tenancy/context'
 import {
   buildFlowDynamicFieldKey,
   buildFlowDynamicTableExistsKey,
+  bulkImportDynamicRows,
   clearDynamicTables,
+  createDynamicColumn,
   createDynamicRelation,
   createDynamicRow,
   createDynamicTable,
+  createStockInventoryTable,
+  deleteDynamicColumn,
+  deleteDynamicTable,
+  ensureStockCodeColumn,
   getStudioSchema,
   hydrateDynamicConditionLookups,
   listDynamicRows,
@@ -17,7 +23,9 @@ import {
   queryDynamicTableRecord,
   saveFlowDynamicRecord,
   updateDynamicColumn,
+  updateDynamicRow,
   updateDynamicTable,
+  upsertModuleConfig,
 } from './dynamic-tables'
 import {
   evaluateConditionRule,
@@ -130,6 +138,120 @@ describe.skipIf(!hasDatabase)('Dynamic Tables <-> Flow Builder & Assistant Integ
     } catch {
       // Kaskad temizlik hatası testi düşürmemeli
     }
+  })
+
+  test('stok sorgusu tek eşleşmeyi kullanır ve eski miktarı veya gizli alanları taşımaz', async () => {
+    await runWithTenantContext({ clinicId, hostname: 'localhost', isActive: true }, async () => {
+      const table = await createDynamicTable({
+        name: 'Sorgu Deposu',
+        initialColumns: [
+          { name: 'Ürün', fieldType: 'text', isPrimaryTitle: true },
+          { name: 'Miktar', fieldType: 'number' },
+          { name: 'Maliyet', fieldType: 'number' },
+          { name: 'Stok Kodu', fieldType: 'text' },
+        ],
+      })
+      try {
+        const [name, quantity, cost, code] = table.columns
+        await createDynamicRow(table.id, { values: { [name.id]: 'Tek ürün', [code.id]: 'STK-1', [quantity.id]: 4, [cost.id]: 50 } })
+        await createDynamicRow(table.id, { values: { [name.id]: 'Miktarsız' } })
+        await createDynamicRow(table.id, { values: { [name.id]: 'Tekrarlanan', [quantity.id]: 2 } })
+        await createDynamicRow(table.id, { values: { [name.id]: 'Tekrarlanan', [quantity.id]: 3 } })
+        await createDynamicRow(table.id, { values: { [name.id]: 'Çakışan', [quantity.id]: 1 } })
+        await createDynamicRow(table.id, { values: { [name.id]: 'Başka ürün', [code.id]: 'Çakışan', [quantity.id]: 2 } })
+        const field = buildFlowDynamicFieldKey(table.slug, name.slug)
+        const qtyField = buildFlowDynamicFieldKey(table.slug, quantity.slug)
+        const node: FlowNode = {
+          id: 'lookup', type: 'CONDITION', position: { x: 0, y: 0 },
+          data: { conditionField: field, operator: 'existsInTable', sourceTableId: table.id, sourceColumnId: name.id, dynamicLookup: { searchColumnIds: [name.id, code.id], resultColumnIds: [name.id, code.id, quantity.id] } },
+        }
+        const lookup = (product: string) => hydrateDynamicConditionLookups({
+          clinicId, node, fields: { [field]: product, [qtyField]: '99', [`_col__${quantity.id}`]: '99' },
+        })
+        const found = await lookup('Tek ürün')
+        expect(found[`_col_exists__${name.id}`]).toBe('true')
+        expect(found[`_col__${quantity.id}`]).toBe('4')
+        expect(found[`_col__${cost.id}`]).toBeUndefined()
+        const byCode = await lookup('STK-1')
+        expect(byCode[`_col_exists__${name.id}`]).toBe('true')
+        expect(byCode[`_col__${name.id}`]).toBe('Tek ürün')
+        expect(byCode[`_col__${quantity.id}`]).toBe('4')
+        const missing = await lookup('Miktarsız')
+        expect(missing[`_col_exists__${name.id}`]).toBe('true')
+        expect(missing[qtyField]).toBe('')
+        expect(missing[`_col__${quantity.id}`]).toBe('')
+        expect((await lookup('Tekrarlanan'))[`_col_exists__${name.id}`]).toBe('false')
+        expect((await lookup('Çakışan'))[`_col_exists__${name.id}`]).toBe('false')
+        expect((await lookup('Bilinmeyen'))[`_col_exists__${name.id}`]).toBe('false')
+      } finally {
+        await deleteDynamicTable(table.id)
+      }
+    })
+  })
+
+  test('özel stok tablosunda miktar korunur, diğer alanlar özelleştirilebilir', async () => {
+    await runWithTenantContext({ clinicId, hostname: 'localhost', isActive: true }, async () => {
+      const table = await createStockInventoryTable('Özel Depo')
+      try {
+        expect(table.columns).toHaveLength(9)
+        const quantity = table.columns.find((column) => column.name === 'Mevcut Stok')!
+        const category = table.columns.find((column) => column.name === 'Kategori')!
+        await updateDynamicColumn(quantity.id, { name: 'Depodaki miktar' })
+        await expect(updateDynamicColumn(quantity.id, { fieldType: 'text' })).rejects.toThrow('türü değiştirilemez')
+        await expect(deleteDynamicColumn(quantity.id)).rejects.toThrow('miktar sütunu silinemez')
+        await expect(upsertModuleConfig({
+          tableId: table.id, moduleRole: 'stock_inventory', mapping: { quantityColumnId: null },
+        })).rejects.toThrow('sayısal bir miktar sütunu')
+        const custom = await createDynamicColumn(table.id, { name: 'Seri No', fieldType: 'text', isRequired: true })
+        await createDynamicRow(table.id, { values: {
+          [table.columns[0]!.id]: 'Örnek',
+          [quantity.id]: 5,
+          [custom.id]: 'SERİ-1',
+        } })
+        await deleteDynamicColumn(category.id)
+        const schema = await getStudioSchema()
+        const config = schema.moduleConfigs.find((entry) => entry.tableId === table.id)!
+        expect(config.mapping.quantityColumnId).toBe(quantity.id)
+        expect(config.mapping.categoryColumnId).toBeNull()
+        expect(schema.tables.find((entry) => entry.id === table.id)!.columns.find((column) => column.id === quantity.id)!.name).toBe('Depodaki miktar')
+      } finally {
+        await deleteDynamicTable(table.id)
+      }
+    })
+  })
+
+  test('stok kodu eski kayıtları değiştirmeden yeni ve içe aktarılan kayıtlarda oluşturulur', async () => {
+    await runWithTenantContext({ clinicId, hostname: 'localhost', isActive: true }, async () => {
+      const table = await createDynamicTable({
+        name: 'Stok Kodu Testi',
+        initialColumns: [{ name: 'Ad', fieldType: 'text', isPrimaryTitle: true }],
+      })
+      try {
+        const name = table.columns[0]!.id
+        const old = await createDynamicRow(table.id, { values: { [name]: 'Eski kayıt' } })
+        await ensureStockCodeColumn(table.id)
+        await ensureStockCodeColumn(table.id)
+        const schema = await getStudioSchema()
+        const columns = schema.tables.find((item) => item.id === table.id)!.columns
+        const code = columns.find((column) => column.slug === 'stok_kodu')!
+        expect(columns.filter((column) => column.slug === 'stok_kodu')).toHaveLength(1)
+        const created = await createDynamicRow(table.id, { values: { [name]: 'Yeni kayıt' } })
+        const codeValue = (row: { values: unknown } | undefined) =>
+          row?.values && typeof row.values === 'object'
+            ? Object.entries(row.values).find(([key]) => key === code.id)?.[1]
+            : undefined
+        expect(codeValue(created)).toMatch(/^STK-/)
+        await updateDynamicRow(created.id, { values: { [code.id]: 'OZEL-KOD' } })
+        const imported = await bulkImportDynamicRows(table.id, [{ values: { [name]: 'İçe aktarılan' } }])
+        expect(imported.importedCount).toBe(1)
+        const rows = await listDynamicRows(table.id)
+        expect(codeValue(rows.find((row) => row.id === old.id))).toBeUndefined()
+        expect(codeValue(rows.find((row) => row.id === created.id))).toBe('OZEL-KOD')
+        expect(codeValue(rows.find((row) => row.displayTitle === 'İçe aktarılan'))).toMatch(/^STK-/)
+      } finally {
+        await deleteDynamicTable(table.id)
+      }
+    })
   })
 
   test('lookupDynamicFieldsByPhone formatlı numarayı bulur ve select/multiselect etiketlerini Türkçe çözer', async () => {

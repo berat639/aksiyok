@@ -245,7 +245,7 @@ export const DEFAULT_CONSENT_TEXT =
   'İşletmemiz tarafından randevu bilgileriniz, işlem süreçleriniz ve hatırlatmalarınız kapsamında seçtiğiniz iletişim kanalları (SMS, WhatsApp, E-posta, Asistan Arama) üzerinden tarafınıza bilgilendirme yapılmasına 6698 sayılı KVKK kapsamında onay veriyorum.'
 
 export const DENTAL_CONSENT_TEXT =
-  'Kliniğimiz tarafından tedavi planınız, randevu bilgileriniz ve periyodik kontrol hatırlatmalarınız kapsamında seçtiğiniz iletişim kanalları (SMS, WhatsApp, E-posta, Asistan Arama) üzerinden tarafınıza bilgilendirme yapılmasına 6698 sayılı KVKK kapsamında onay veriyorum.'
+  'İşletmemiz tarafından tedavi planınız, randevu bilgileriniz ve periyodik kontrol hatırlatmalarınız kapsamında seçtiğiniz iletişim kanalları (SMS, WhatsApp, E-posta, Asistan Arama) üzerinden tarafınıza bilgilendirme yapılmasına 6698 sayılı KVKK kapsamında onay veriyorum.'
 
 export async function requestPatientConsent(input: { patientId: string; clinicId: string; userId: string; deliveryChannel: DeliveryChannel; requestKey: string; hostname: string }, sender: Sender = sendForm) {
   await ensureTreatmentPlanningSchema()

@@ -138,7 +138,7 @@ export default function EvolutionWhatsAppCard() {
         result.connectionState === 'open'
           ? 'WhatsApp bağlantısı zaten açık ve doğrulandı.'
           : result.qrcode
-            ? 'Karekod hazır. Klinik telefonundan WhatsApp → Bağlı Cihazlar → Cihaz Bağla adımıyla okutun.'
+            ? 'Karekod hazır. İşletme telefonundan WhatsApp → Bağlı Cihazlar → Cihaz Bağla adımıyla okutun.'
             : 'Bağlantı isteği gönderildi; durum kontrol ediliyor.',
       )
     } catch (cause) {
@@ -205,9 +205,9 @@ export default function EvolutionWhatsAppCard() {
     <section className={styles.card} aria-labelledby="evolution-heading">
       <div className={styles.heading}>
         <div>
-          <h3 id="evolution-heading">WhatsApp Bağlantısı (Evolution QR)</h3>
+          <h3 id="evolution-heading">WhatsApp Karekod Bağlantısı</h3>
           <p className={styles.description}>
-            Klinik WhatsApp hattınızı karekod (QR) ile bağlayarak randevu bildirimlerini ve yapay zeka yanıtlarını yönetebilirsiniz.
+            İşletme WhatsApp hattınızı karekod (QR) ile bağlayarak randevu bildirimlerini ve yapay zeka yanıtlarını yönetebilirsiniz.
           </p>
         </div>
         {config && (
@@ -223,12 +223,12 @@ export default function EvolutionWhatsAppCard() {
       {loading ? (
         <p>WhatsApp ayarları yükleniyor…</p>
       ) : !config ? (
-        <p>WhatsApp bağlantısı için klinik kaydı bulunamadı.</p>
+        <p>WhatsApp bağlantısı için işletme kaydı bulunamadı.</p>
       ) : (
         <>
           <div className={styles.grid}>
             <label className={styles.field}>
-              <span>Beklenen Klinik WhatsApp Numarası</span>
+              <span>Beklenen İşletme WhatsApp Numarası</span>
               <input
                 type="tel"
                 value={expectedPhoneInput}
@@ -250,7 +250,7 @@ export default function EvolutionWhatsAppCard() {
                   {config.connectionState === 'open'
                     ? `● Aktif Bağlantı (${config.linkedPhone || config.expectedPhone || 'Numara doğrulandı'})`
                     : config.setupStatus === 'phone_mismatch'
-                      ? '⚠ Farklı numara algılandı — karekodu klinik telefonuyla yenileyin'
+                      ? '⚠ Farklı numara algılandı — karekodu işletme telefonuyla yenileyin'
                       : '○ Cihaz henüz bağlı değil — karekod oluşturup telefonunuzdan okutun'}
                 </strong>
               </div>
@@ -343,9 +343,9 @@ export default function EvolutionWhatsAppCard() {
           )}
 
           <details className={styles.guide} open={!config.configured}>
-            <summary>⚙️ Sunucu Bağlantı Ayarları (Evolution API)</summary>
+            <summary>⚙️ Sunucu Bağlantı Ayarları</summary>
             <p style={{ marginTop: 8, marginBottom: 12 }}>
-              Merkezi Evolution sunucusu kullanıyorsanız bu alanlar otomatik doldurulur. Özel bir Evolution API sunucusu kullanmak isterseniz bağlantı bilgilerini aşağıdan kaydedebilirsiniz.
+              Merkezi sunucu kullanıyorsanız bu alanlar otomatik doldurulur. Özel sunucu kullanmak isterseniz bağlantı bilgilerini aşağıdan kaydedebilirsiniz.
             </p>
             <div className={styles.grid}>
               <label className={styles.field}>
@@ -354,7 +354,7 @@ export default function EvolutionWhatsAppCard() {
                   type="url"
                   value={baseUrlInput}
                   disabled={busy}
-                  placeholder="http://voiceai-evolution:8080"
+                  placeholder="http://sunucu-adresi:8080"
                   onChange={e => setBaseUrlInput(e.target.value)}
                 />
               </label>
@@ -364,7 +364,7 @@ export default function EvolutionWhatsAppCard() {
                   type="password"
                   value={apiKeyInput}
                   disabled={busy}
-                  placeholder={config.hasApiKey ? 'Kayıtlı — değiştirmek için yeni anahtar girin' : 'Evolution API anahtarını girin'}
+                  placeholder={config.hasApiKey ? 'Kayıtlı — değiştirmek için yeni anahtar girin' : 'Bağlantı anahtarını girin'}
                   onChange={e => setApiKeyInput(e.target.value)}
                 />
               </label>
@@ -379,7 +379,7 @@ export default function EvolutionWhatsAppCard() {
                 />
               </label>
               <label className={styles.field}>
-                <span>Klinik WhatsApp Numarası</span>
+                <span>İşletme WhatsApp Numarası</span>
                 <input
                   type="tel"
                   value={expectedPhoneInput}

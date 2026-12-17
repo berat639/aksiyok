@@ -61,10 +61,10 @@ export const CHART_META: Record<KpiChartType, ChartMeta> = {
   heat: { id: 'heat', label: 'Yoğunluk', hint: 'Koyu ton = yüksek değer', icon: Grid3x3 },
   donut: { id: 'donut', label: 'Halka', hint: 'Parçaların payı', icon: CircleDot },
   pie: { id: 'pie', label: 'Pasta', hint: 'Dilim dağılımı', icon: ChartPie },
-  hbar: { id: 'hbar', label: 'Yatay bar', hint: 'Sıralı karşılaştırma', icon: ChartBarBig },
+  hbar: { id: 'hbar', label: 'Yatay çubuk', hint: 'Sıralı karşılaştırma', icon: ChartBarBig },
   radar: { id: 'radar', label: 'Radar', hint: 'Denge görünümü', icon: Radar },
   blocks: { id: 'blocks', label: 'Kutular', hint: 'Büyük kutu = büyük pay', icon: LayoutGrid },
-  stack: { id: 'stack', label: 'Yığın bar', hint: 'Tek şeritte paylar', icon: ChartBarStacked },
+  stack: { id: 'stack', label: 'Yığılmış çubuk', hint: 'Tek şeritte paylar', icon: ChartBarStacked },
   gauge: { id: 'gauge', label: 'Gösterge', hint: 'Yarım daire hedef göstergesi', icon: Gauge },
   ring: { id: 'ring', label: 'Halka hedef', hint: 'Doluluk halkası', icon: CircleDot },
   progress: { id: 'progress', label: 'İlerleme', hint: 'İlerleme çubuğu', icon: ChartBarBig },
@@ -144,9 +144,34 @@ export function formatKpiCompact(value: number, unit: KpiUnitFormat = {}): strin
   return formatKpiNumber(safe, unit)
 }
 
+export function kpiAlertConditionText(card: KpiCardConfig, currency?: string) {
+  if (!card.alert) return ''
+  const { operator, threshold } = card.alert
+  const comparison = { gt: 'üzerinde', gte: 've üzeri', lt: 'altında', lte: 've altı', eq: 'ile eşit' }[operator]
+  const amount = threshold.toLocaleString('tr-TR', { maximumFractionDigits: 10 })
+  return `${amount}${currency ? ` ${currency === '₺' ? 'TL' : currency}` : ''} ${comparison}`
+}
+
+export function kpiAlertText(card: KpiCardConfig, currency?: string) {
+  if (!card.alert) return ''
+  const period = card.dateRange && card.dateRange !== 'all' ? `${DATE_RANGE_LABELS[card.dateRange]} · ` : ''
+  return `${period}${kpiAlertConditionText(card, currency)}`
+}
+
+export function kpiAlertActive(rule: NonNullable<KpiCardConfig['alert']>, value: number) {
+  switch (rule.operator) {
+    case 'gt': return value > rule.threshold
+    case 'gte': return value >= rule.threshold
+    case 'lt': return value < rule.threshold
+    case 'lte': return value <= rule.threshold
+    case 'eq': return value === rule.threshold
+  }
+}
+
 export function getKpiHeadline(metric: KpiMetric): number {
   if (metric.kind === 'goal') return metric.value
   if (metric.kind === 'breakdown') {
+    if (typeof metric.headlineValue === 'number' && Number.isFinite(metric.headlineValue)) return metric.headlineValue
     return metric.items.reduce((sum, item) => sum + item.value, 0)
   }
   if (typeof metric.headlineValue === 'number' && Number.isFinite(metric.headlineValue)) {

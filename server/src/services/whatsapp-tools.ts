@@ -175,8 +175,7 @@ export async function executeWhatsAppTool(name: string, args: Record<string, unk
       if (end <= start || end.getTime() - start.getTime() > 31 * 86400_000) throw new Error('En fazla 31 günlük bir tarih aralığı belirtin.')
       const slots = await db.select({ start: dentalAppointments.startTime, end: dentalAppointments.endTime }).from(dentalAppointments)
         .where(and(eq(dentalAppointments.clinicId, context.clinicId), gte(dentalAppointments.startTime, start), lt(dentalAppointments.startTime, end), sql`${dentalAppointments.status} <> 'cancelled'`)).limit(300)
-      const isDental = currentBusinessTemplate() === 'dental_clinic'
-      return { dolu_araliklar: slots, message: `Yalnızca kayıtlı dolu aralıklar gösterilir; kesin saat için ${isDental ? 'klinik' : 'işletme'} onayı gerekir.` }
+      return { dolu_araliklar: slots, message: 'Yalnızca kayıtlı dolu aralıklar gösterilir; kesin saat için işletme onayı gerekir.' }
     }
     if (name !== 'insanaAktar' && name !== 'konuDisiSohbetDuraklat') {
       if (!context.phone) throw new Error('Gönderici numarası doğrulanamadı. Kişisel işlemler için insanaAktar aracını kullanın.')
@@ -237,7 +236,7 @@ export async function executeWhatsAppTool(name: string, args: Record<string, unk
         return {
           kayitli: false,
           sonuc: currentBusinessTemplate() === 'dental_clinic'
-            ? 'Bu klinikte kayıtlı hasta bulunamadı.'
+            ? 'Bu işletmede kayıtlı hasta bulunamadı.'
             : 'Bu işletmede kayıtlı kişi bulunamadı.',
         }
       }
@@ -255,8 +254,7 @@ export async function executeWhatsAppTool(name: string, args: Record<string, unk
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${context.messageId}:${name}`}, 0))`)
       const [done] = await tx.select().from(whatsappToolExecutions).where(and(eq(whatsappToolExecutions.messageId, context.messageId), eq(whatsappToolExecutions.name, name)))
       if (done) return { ...done.result as Record<string, unknown>, tekrar: true, bilgi: 'Bu mesaj için işlem zaten yapıldı; kaydedilen sonuç döndürüldü.' }
-      const isDental = currentBusinessTemplate() === 'dental_clinic'
-      const orgLabel = isDental ? 'klinik' : 'işletme'
+      const orgLabel = 'işletme'
       let result: Record<string, unknown>
       if (name === 'randevuOlustur') {
         const created = await createAssistantAppointment({ ...args, telefon: context.phone }, { sessionId: `wa_${context.messageId}`, clinicId: context.clinicId, source: 'whatsapp_ai' }, tx)
@@ -295,7 +293,7 @@ export async function executeWhatsAppTool(name: string, args: Record<string, unk
         if (!note || note.length > 4000) throw new Error('1–4000 karakterlik bir not gerekli.')
         const [patient] = await tx.select({ id: patients.id }).from(patients).where(and(eq(patients.clinicId, context.clinicId), patientPhoneMatches(context.phone!))).limit(1)
         await tx.insert(patientNotes).values({ clinicId: context.clinicId, patientId: patient?.id ?? null, phone: context.phone, content: note, source: 'whatsapp' })
-        result = { success: true, message: isDental ? 'Not kliniğe iletildi.' : 'Notunuz işletmeye iletildi.' }
+        result = { success: true, message: 'Notunuz işletmeye iletildi.' }
       } else if (name === 'konuDisiSohbetDuraklat') {
         await tx.update(whatsappConversations).set({ aiPaused: true, updatedAt: new Date() }).where(and(eq(whatsappConversations.id, context.conversationId), eq(whatsappConversations.clinicId, context.clinicId)))
         const { releaseWhatsAppFlowEngine } = await import('./flow-engine')

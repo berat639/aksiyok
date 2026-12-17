@@ -82,19 +82,12 @@ export default function PublicAppointmentResponsePage() {
           : prev,
       )
       setActiveMode('none')
-      const isDental = info?.businessTemplate === 'dental_clinic'
       setDoneMessage(
         action === 'confirm'
-          ? (isDental
-              ? '✅ Randevunuza geleceğiniz onaylandı ve klinik takvimine işlendi. Teşekkür ederiz!'
-              : '✅ Randevunuza geleceğiniz onaylandı ve takvime işlendi. Teşekkür ederiz!')
+          ? '✅ Randevunuza geleceğiniz onaylandı ve takvime işlendi. Teşekkür ederiz!'
           : action === 'postpone'
-            ? (isDental
-                ? '📅 Tarih değişikliği (erteleme) talebiniz kliniğimize iletildi. Ekibimiz yeni randevu saati için sizinle iletişime geçecektir.'
-                : '📅 Tarih değişikliği (erteleme) talebiniz işletmemize iletildi. Ekibimiz yeni randevu saati için sizinle iletişime geçecektir.')
-            : (isDental
-                ? '❌ Randevuya gelemeyeceğiniz kliniğimize bildirildi ve randevu saatiniz iptal edildi.'
-                : '❌ Randevuya gelemeyeceğiniz işletmemize bildirildi ve randevu saatiniz iptal edildi.'),
+            ? '📅 Tarih değişikliği (erteleme) talebiniz işletmemize iletildi. Ekibimiz yeni randevu saati için sizinle iletişime geçecektir.'
+            : '❌ Randevuya gelemeyeceğiniz işletmemize bildirildi ve randevu saatiniz iptal edildi.',
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Yanıtınız kaydedilemedi.')
@@ -223,7 +216,7 @@ export default function PublicAppointmentResponsePage() {
                     <textarea
                       rows={2}
                       className={styles.textarea}
-                      placeholder={info.businessTemplate === 'dental_clinic' ? 'Kliniğe iletmek istediğiniz not...' : 'İletmek istediğiniz not...'}
+                      placeholder="İşletmeye iletmek istediğiniz not..."
                       value={note}
                       onChange={e => setNote(e.target.value)}
                     />

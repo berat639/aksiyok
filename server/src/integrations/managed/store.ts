@@ -111,7 +111,7 @@ export async function removeConfig(id: string, service: Service, user: string) {
 export async function ensureClinicInheritedIntegrations(id: string) {
   await ensureIntegrations()
   const clinic = await clinicExists(id)
-  const clinicName = String(clinic.name || 'Klinik')
+  const clinicName = String(clinic.name || 'İşletme')
   for (const service of ['smtp', 'sms'] as Service[]) {
     const [existing] = await db.execute(sql`SELECT clinic_id FROM managed_integrations WHERE clinic_id=${id} AND service=${service}`)
     if (existing) continue
@@ -209,7 +209,7 @@ export async function resolveEffectiveConfig(id: string, service: Service): Prom
     if (raw) {
       try {
         const dec = decrypt(raw)
-        return service === 'smtp' ? { ...dec, fromName: String(clinic.name || dec.fromName || 'Klinik') } : dec
+        return service === 'smtp' ? { ...dec, fromName: String(clinic.name || dec.fromName || 'İşletme') } : dec
       } catch {}
     }
   }

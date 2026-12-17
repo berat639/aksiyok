@@ -2,6 +2,7 @@
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'react-hot-toast'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -11,6 +12,7 @@ vi.mock('../../../../lib/auth-context', () => ({ useAuth: () => ({ user: { id: '
 vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import IsletmeKayitlarTab, { type IsletmeSection, type SectionAccess } from './IsletmeKayitlarTab'
+import UrunHizmetSection from './isletme/UrunHizmetSection'
 import { resetGoogleMapsLoaderForTests } from '@/lib/google-maps-loader'
 
 const users = [
@@ -89,7 +91,9 @@ const stockOverview = {
 
 function mockFetch() {
   return vi.fn(async (url: string, _init?: RequestInit) => {
-    const body = url.startsWith('/api/admin/users')
+    const body = url.startsWith('/api/admin/settings/business-profile')
+      ? { profile: _init?.method === 'PUT' ? JSON.parse(String(_init.body)).profile : null }
+      : url.startsWith('/api/admin/users')
       ? users
       : url.startsWith('/api/shifts')
         ? []
@@ -101,6 +105,8 @@ function mockFetch() {
               ? { startTime: '09:00', endTime: '19:00', workingDays: [0, 1, 2, 3, 4, 5] }
               : url.startsWith('/api/dynamic-tables/schema')
                 ? stockSchema
+                : url.startsWith('/api/dynamic-tables/tables/t-inv/rows')
+                  ? [{ id: 'inv-1', tableId: 't-inv', displayTitle: 'Kâğıt Havlu', values: { c_name: 'Kâğıt Havlu', c_qty: 3 }, relations: {} }]
                 : url.startsWith('/api/dynamic-tables/stock/overview')
                   ? stockOverview
                   : url.startsWith('/api/dynamic-tables/stock/movement')
@@ -159,13 +165,12 @@ describe('İşletme ve Kayıtlar', () => {
     await act(async () => root.render(<Harness access={allOpen} />))
     await flush()
     const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((t) => t.textContent)
-    expect(tabs.slice(0, 6).map((t) => t?.replace(/%\d+/, ''))).toEqual([
+    expect(tabs.map((t) => t?.replace(/%\d+/, ''))).toEqual([
       '1.Genel İşletme Bilgileri',
-      '2.Ürün ve Hizmet Bilgileri',
-      '3.Personel ve Mesai',
-      '4.Finans ve Raporlama',
-      '5.Stok ve Bakım',
-      '6.Ayarlar ve Entegrasyonlar',
+      '2.Personel ve Mesai',
+      '3.Finans ve Raporlama',
+      '4.Stok ve Bakım',
+      '5.Ayarlar ve Entegrasyonlar',
     ])
     expect(container.querySelector('#isletme-adi')).toBeTruthy()
     expect(container.querySelector('#isletme-adres-tarifi')).toBeTruthy()
@@ -173,34 +178,31 @@ describe('İşletme ve Kayıtlar', () => {
     expect(container.textContent).toContain('Cmt')
     expect(container.querySelector('[aria-label="İşletme logosu yükle"]')).toBeTruthy()
 
-    await click(container.querySelectorAll('[role="tab"]')[5])
+    await click(container.querySelectorAll('[role="tab"]')[4])
     await flush()
     expect(container.textContent).toContain('ayarlar-entegrasyon-alani')
   })
 
-  it('kategori alanı Google gibi tek kategori seçer ve arama ile değiştirilebilir', async () => {
-    await act(async () => root.render(<Harness access={allOpen} />))
+  it('gizlenen ürün ve hizmet bölümüne yönlendirmeyi güvenli bölüme taşır ve kayıtları korur', async () => {
+    const stored = JSON.stringify([{ id: 'existing', kind: 'urun', title: 'Ürün', content: 'İçerik', updatedAt: '2026-01-01' }])
+    window.localStorage.setItem('axamaz.business-offerings.v1:c1', stored)
+    const onSectionChange = vi.fn()
+    await act(async () => root.render(
+      <IsletmeKayitlarTab section="urunler" onSectionChange={onSectionChange} access={allOpen} onLocked={() => {}} scope="c1" />
+    ))
     await flush()
-    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
-    await act(async () => { input.focus(); input.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
-    expect(container.textContent).toContain('Popüler kategorileri keşfedin')
-    await click(byText('Hizmetler'))
-    await click(byText('Çilingir'))
-    expect(container.textContent).toContain('Çilingir')
-    expect(container.textContent).not.toContain('· Birincil')
-
-    await type(container.querySelector<HTMLInputElement>('input[role="combobox"]')!, 'kuaf')
-    await click(Array.from(container.querySelectorAll('[role="option"]')).find((o) => o.textContent?.startsWith('Kuaför')))
-    expect(container.textContent).toContain('Kuaför')
-    expect(container.textContent).not.toContain('Çilingir')
+    expect(container.textContent).not.toContain('Ürün ve Hizmet Bilgileri')
+    expect(container.querySelector('#teklif-baslik')).toBeNull()
+    expect(onSectionChange).toHaveBeenCalledWith('genel')
+    expect(window.localStorage.getItem('axamaz.business-offerings.v1:c1')).toBe(stored)
   })
 
-  it('eksik alanlarla kaydetmeye izin vermez; ad ve kategori hataları gösterilir', async () => {
+  it('eksik alanlarla kaydetmeye izin vermez; kategori alanı göstermez', async () => {
     await act(async () => root.render(<Harness access={allOpen} />))
     await flush()
     await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Kaydet'))
     expect(container.textContent).toContain('İşletme adı gerekli.')
-    expect(container.textContent).toContain('Bir işletme kategorisi seçin.')
+    expect(container.textContent).not.toContain('kategori')
     expect(container.textContent).toContain('İşletme konumunu belirleyin.')
   })
 
@@ -217,9 +219,8 @@ describe('İşletme ve Kayıtlar', () => {
   })
 
   it('ürün ve hizmet başlık + içerik olarak eklenir; tekrarlanan AI kutuları yoktur ve boşken sektör şablonu butonu görünür', async () => {
-    await act(async () => root.render(<Harness access={allOpen} />))
+    await act(async () => root.render(<UrunHizmetSection scope="c1" />))
     await flush()
-    await click(container.querySelectorAll('[role="tab"]')[1])
     expect(container.textContent).not.toContain('AI ile Örnek Ekle')
     expect(container.textContent).not.toContain('AI ile Şablon Ekle')
     expect(container.textContent).toContain('Sektöre Uygun Şablon Ekle')
@@ -244,7 +245,7 @@ describe('İşletme ve Kayıtlar', () => {
   it('personel ve mesai: tek tabloda mesai ve yetkiler birlikte düzenlenir', async () => {
     await act(async () => root.render(<Harness access={allOpen} />))
     await flush()
-    await click(container.querySelectorAll('[role="tab"]')[2])
+    await click(container.querySelectorAll('[role="tab"]')[1])
     await flush()
     expect(container.textContent).toContain('Personeller ve Mesai')
     expect(container.textContent).not.toContain('İşletme genel mesai')
@@ -262,11 +263,11 @@ describe('İşletme ve Kayıtlar', () => {
     const onLocked = vi.fn()
     await act(async () => root.render(<Harness access={{ ...allOpen, finans: { visible: true, locked: true } }} onLocked={onLocked} />))
     await flush()
-    await click(container.querySelectorAll('[role="tab"]')[3])
+    await click(container.querySelectorAll('[role="tab"]')[2])
     expect(onLocked).toHaveBeenCalledWith('Finans ve Raporlama')
 
     await act(async () => root.render(<Harness access={allOpen} />))
-    await click(container.querySelectorAll('[role="tab"]')[3])
+    await click(container.querySelectorAll('[role="tab"]')[2])
     expect(container.textContent).toContain('finans-calisma-alani')
   })
 
@@ -285,17 +286,24 @@ describe('İşletme ve Kayıtlar', () => {
     expect(container.querySelector<HTMLIFrameElement>('iframe')?.src).toContain('39.9179,32.8627')
   })
 
-  it('5. Stok ve Bakım: /api/dynamic-tables/stock/* ile hareket, geri alma, bakım erteleme ve geçmiş çalışır', async () => {
+  it('Stok ve Bakım: /api/dynamic-tables/stock/* ile hareket, geri alma, bakım erteleme ve geçmiş çalışır', async () => {
     const fetchSpy = mockFetch()
     vi.stubGlobal('fetch', fetchSpy)
     await act(async () => root.render(<Harness access={allOpen} />))
     await flush()
-    await click(container.querySelectorAll('[role="tab"]')[4])
+    await click(container.querySelectorAll('[role="tab"]')[3])
     await flush()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 180)) })
 
     expect(container.textContent).toContain('Kâğıt Havlu')
+    expect(container.querySelectorAll('table')).toHaveLength(1)
+    expect(container.textContent).not.toContain('Stok Tabloları')
     expect(container.textContent).not.toContain('Klinik & Sağlık')
-    await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Giriş / Çıkış'))
+    await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'SKT Geçmiş (0)'))
+    expect(container.textContent).not.toContain('Kâğıt Havlu')
+    await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Tümü (1)'))
+    expect(container.textContent).toContain('Kâğıt Havlu')
+    await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Giriş / Çıkış'))
     await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Alım / Giriş')))
     await flush()
     expect(fetchSpy.mock.calls.some(([u]) => String(u) === '/api/dynamic-tables/stock/movement')).toBe(true)
@@ -314,6 +322,330 @@ describe('İşletme ve Kayıtlar', () => {
 
     await click(Array.from(container.querySelectorAll('[role="tab"]')).find((t) => t.textContent?.startsWith('Geçmiş')))
     expect(container.textContent).toContain('Elif Yılmaz')
+  })
+
+  it('stok tablosunu sade gösterir ve miktar alanının adını değiştirmeye izin verir', async () => {
+    const originalFetch = mockFetch()
+    const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/dynamic-tables/columns/c_qty' && init?.method === 'PUT') {
+        return { ok: true, json: async () => ({}) } as Response
+      }
+      return originalFetch(url, init)
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    await act(async () => root.render(<Harness access={allOpen} />))
+    await flush()
+    await click(container.querySelectorAll('[role="tab"]')[3])
+    await flush()
+
+    expect(container.textContent).toContain('Stok ve Envanter')
+    expect(container.textContent).not.toContain('Bağlı Tablolar')
+    expect(container.textContent).not.toContain('Tablo Özellikleri')
+    expect(container.textContent).not.toContain('Yeni Tablo')
+    const quantityHeader = Array.from(container.querySelectorAll('th')).find((th) => th.textContent?.includes('Miktar'))
+    await click(quantityHeader?.querySelector('button[title="Sütunu düzenle"]'))
+    expect(container.textContent).toContain('Stok miktarı alanı (silinemez)')
+    expect(container.textContent).not.toContain('Alanı Sil')
+    const fieldName = container.querySelector<HTMLInputElement>('input[placeholder^="Alan adı"]')!
+    await type(fieldName, 'Depodaki miktar')
+    await click(fieldName.closest('form')?.querySelector('button[type="submit"]'))
+    await flush()
+    expect(fetchSpy.mock.calls.some(([url, init]) =>
+      url === '/api/dynamic-tables/columns/c_qty' && JSON.parse(String(init?.body)).name === 'Depodaki miktar',
+    )).toBe(true)
+
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Sütun Ekle'))
+    const newField = container.querySelector<HTMLInputElement>('input[placeholder^="Alan adı"]')!
+    await type(newField, 'Raf numarası')
+    await click(newField.closest('form')?.querySelector('button[type="submit"]'))
+    await flush()
+    expect(fetchSpy.mock.calls.some(([url, init]) =>
+      url === '/api/dynamic-tables/tables/t-inv/columns' && JSON.parse(String(init?.body)).name === 'Raf numarası',
+    )).toBe(true)
+  })
+
+  it('sade stok tablosuna mevcut tablodan bağlı sütun ekler', async () => {
+    const originalFetch = mockFetch()
+    const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/dynamic-tables/relations' && init?.method === 'POST') {
+        return { ok: true, json: async () => ({}) } as Response
+      }
+      return originalFetch(url, init)
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    await act(async () => root.render(<Harness access={allOpen} />))
+    await flush()
+    await click(container.querySelectorAll('[role="tab"]')[3])
+    await flush()
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Sütun Ekle'))
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Bağlı sütun'))
+    expect(container.textContent).not.toContain('Çoklu ⇄ Çoklu')
+    expect(container.textContent).not.toContain('Yeni Tablo Oluşturup Bağla')
+    const target = container.querySelector<HTMLSelectElement>('select[aria-label="Bağlanacak tablo"]')!
+    const name = container.querySelector<HTMLInputElement>('input[placeholder^="Sütun başlığı"]')!
+    await click(name.closest('form')?.querySelector('button[type="submit"]'))
+    expect(fetchSpy.mock.calls.some(([url]) => url === '/api/dynamic-tables/relations')).toBe(false)
+    await act(async () => { target.value = 't-maint'; target.dispatchEvent(new Event('change', { bubbles: true })) })
+    await type(name, 'İlgili ekipman')
+    await click(name.closest('form')?.querySelector('button[type="submit"]'))
+    await flush()
+    const call = fetchSpy.mock.calls.find(([url]) => url === '/api/dynamic-tables/relations')
+    expect(call).toBeDefined()
+    expect(JSON.parse(String(call![1]?.body))).toMatchObject({
+      sourceTableId: 't-inv', targetTableId: 't-maint', sourceColumnName: 'İlgili ekipman',
+      cardinality: 'many_to_many', createInverseColumn: false,
+    })
+  })
+
+  it('bağlı sütun silinirken ilişkili kayıtlar için uyarır', async () => {
+    const relationColumn = {
+      ...stockSchema.tables[0].columns[0],
+      id: 'c_link', name: 'Ekipman', fieldType: 'relation', isRequired: false,
+      isPrimaryTitle: false, config: { relationId: 'relation-1', targetTableId: 't-maint' },
+    }
+    const originalFetch = mockFetch()
+    const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/dynamic-tables/schema')) {
+        return { ok: true, json: async () => ({
+          ...stockSchema,
+          tables: [{ ...stockSchema.tables[0], columns: [...stockSchema.tables[0].columns, relationColumn] }, stockSchema.tables[1]],
+        }) } as Response
+      }
+      return originalFetch(url, init)
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    await act(async () => root.render(<Harness access={allOpen} />))
+    await flush()
+    await click(container.querySelectorAll('[role="tab"]')[3])
+    await flush()
+    const header = Array.from(container.querySelectorAll('th')).find((th) => th.textContent?.includes('Ekipman'))
+    await click(header?.querySelector('button[title="Sütunu düzenle"]'))
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Bağlantıyı Kaldır'))
+    expect(container.textContent).toContain('Kayıt eşleşmeleri ve diğer tablodaki bağlantı sütunu da kaldırılabilir')
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Evet, Sil'))
+    await flush()
+    expect(fetchSpy.mock.calls.some(([url, init]) => url === '/api/dynamic-tables/columns/c_link' && init?.method === 'DELETE')).toBe(true)
+  })
+
+  it('stok kodu hızlı kayıtta isteğe bağlı girilebilir', async () => {
+    const code = {
+      ...stockSchema.tables[0].columns[0], id: 'c_code', name: 'Stok Kodu', slug: 'stok_kodu',
+      isRequired: false, isPrimaryTitle: false, config: { autoStockCode: true },
+    }
+    const originalFetch = mockFetch()
+    const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/dynamic-tables/schema')) {
+        return { ok: true, json: async () => ({
+          ...stockSchema,
+          tables: [{ ...stockSchema.tables[0], columns: [...stockSchema.tables[0].columns, code] }, stockSchema.tables[1]],
+        }) } as Response
+      }
+      return originalFetch(url, init)
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    await act(async () => root.render(<Harness access={allOpen} />))
+    await flush()
+    await click(container.querySelectorAll('[role="tab"]')[3])
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 180)) })
+    expect(container.querySelector('th')?.closest('tr')?.textContent).toContain('Stok Kodu')
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Yeni Kalem'))
+    const name = container.querySelector<HTMLInputElement>('input[aria-label="Kalem adı"]')!
+    const codeInput = container.querySelector<HTMLInputElement>('input[aria-label="Stok kodu"]')!
+    expect(codeInput.placeholder).toContain('otomatik')
+    await type(name, 'Örnek')
+    await type(codeInput, 'OZEL-1')
+    await act(async () => { name.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    const request = fetchSpy.mock.calls.find(([url, init]) => url === '/api/dynamic-tables/tables/t-inv/rows' && init?.method === 'POST')
+    expect(JSON.parse(String(request?.[1]?.body)).values.c_code).toBe('OZEL-1')
+  })
+
+  it.each([false, true])('stok kategorisi ve kritik eşik isteğe bağlıysa gizlenir; zorunluysa korunur (zorunlu: %s)', async (required) => {
+    const category = {
+      ...stockSchema.tables[0].columns[0], id: 'c_category', name: 'Kategori',
+      isRequired: required, isPrimaryTitle: false,
+    }
+    const threshold = {
+      ...stockSchema.tables[0].columns[1], id: 'c_threshold', name: 'Kritik Eşik',
+      isRequired: required,
+    }
+    const originalFetch = mockFetch()
+    const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/dynamic-tables/schema')) {
+        return { ok: true, json: async () => ({
+          ...stockSchema,
+          tables: [{ ...stockSchema.tables[0], columns: [...stockSchema.tables[0].columns, category, threshold] }, stockSchema.tables[1]],
+        }) } as Response
+      }
+      if (url.startsWith('/api/dynamic-tables/stock/overview')) {
+        return { ok: true, json: async () => ({
+          ...stockOverview,
+          moduleTables: [{ ...stockOverview.moduleTables[0], mapping: { quantityColumnId: 'c_qty', categoryColumnId: 'c_category', minThresholdColumnId: 'c_threshold' } }, stockOverview.moduleTables[1]],
+        }) } as Response
+      }
+      if (url === '/api/dynamic-tables/rows/inv-1/detail') {
+        return { ok: true, json: async () => ({
+          row: { id: 'inv-1', displayTitle: 'Kâğıt Havlu', values: { c_name: 'Kâğıt Havlu', c_qty: 3, c_category: 'Sarf', c_threshold: 5 }, relations: {} },
+          appointments: [],
+        }) } as Response
+      }
+      return originalFetch(url, init)
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    await act(async () => root.render(<Harness access={allOpen} />))
+    await flush()
+    await click(container.querySelectorAll('[role="tab"]')[3])
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 180)) })
+    expect(container.querySelector('[aria-label="Kategori filtresi"]')).toBeNull()
+    expect(Array.from(container.querySelectorAll('th')).some((th) => th.textContent?.includes('Kategori'))).toBe(required)
+    expect(Array.from(container.querySelectorAll('th')).some((th) => th.textContent?.includes('Kritik Eşik'))).toBe(required)
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Yeni Kalem'))
+    expect(Boolean(container.querySelector('input[aria-label="Kategori"]'))).toBe(required)
+    expect(container.textContent?.includes('Kritik eşik')).toBe(required)
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Düzenle'))
+    await flush()
+    const form = Array.from(document.body.querySelectorAll('form')).find((element) => element.textContent?.includes('Kayıt Düzenle'))!
+    expect(form.textContent?.includes('Kategori')).toBe(required)
+    expect(form.textContent?.includes('Kritik Eşik')).toBe(required)
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    const update = fetchSpy.mock.calls.find(([url, init]) => url === '/api/dynamic-tables/rows/inv-1' && init?.method === 'PUT')
+    expect(update).toBeTruthy()
+    expect(JSON.parse(String(update![1]?.body)).values.c_category).toBe('Sarf')
+    expect(JSON.parse(String(update![1]?.body)).values.c_threshold).toBe(5)
+  })
+
+  it('stok hareketinde bağlı kayıtları gösterir ve ayrıntılarını salt okunur açar', async () => {
+    let detailAvailable = true
+    const relationColumn = {
+      ...stockSchema.tables[0].columns[0], id: 'c_link', name: 'Bakım',
+      fieldType: 'relation', isRequired: false, isPrimaryTitle: false,
+      config: { targetTableId: 't-maint' },
+    }
+    const movementColumn = { ...relationColumn, id: 'c_mov', name: 'Stok Hareketleri', config: { targetTableId: 't-mov' } }
+    const expenseColumn = { ...relationColumn, id: 'c_exp', name: 'Alım & Gider Kayıtları', config: { targetTableId: 't-exp' } }
+    const links = {
+      c_link: [{ id: 'maint-1', tableId: 't-maint', displayTitle: 'Klima Ünitesi' }],
+      c_mov: [{ id: 'mov-1', tableId: 't-mov', displayTitle: 'Başlangıç Stok Girişi' }],
+      c_exp: [{ id: 'exp-1', tableId: 't-exp', displayTitle: 'Alım kaydı' }],
+    }
+    const originalFetch = mockFetch()
+    const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/dynamic-tables/schema')) {
+        return { ok: true, json: async () => ({
+          ...stockSchema,
+          tables: [{ ...stockSchema.tables[0], columns: [...stockSchema.tables[0].columns, relationColumn, movementColumn, expenseColumn] }, stockSchema.tables[1]],
+          moduleConfigs: [
+            { tableId: 't-mov', moduleRole: 'stock_movement', mapping: { itemRelationColumnId: 'mov-item' } },
+            { tableId: 't-exp', moduleRole: 'finance_expense', mapping: { itemRelationColumnId: 'exp-item' } },
+          ],
+          relations: [
+            { sourceTableId: 't-mov', sourceColumnId: 'mov-item', inverseColumnId: 'c_mov' },
+            { sourceTableId: 't-exp', sourceColumnId: 'exp-item', inverseColumnId: 'c_exp' },
+          ],
+        }) } as Response
+      }
+      if (url.startsWith('/api/dynamic-tables/tables/t-inv/rows')) {
+        return { ok: true, json: async () => [{
+          id: 'inv-1', tableId: 't-inv', displayTitle: 'Kâğıt Havlu',
+          values: { c_name: 'Kâğıt Havlu', c_qty: 3 },
+          relations: links,
+        }] } as Response
+      }
+      if (url === '/api/dynamic-tables/rows/inv-1/detail') {
+        return { ok: true, json: async () => ({
+          row: { id: 'inv-1', displayTitle: 'Kâğıt Havlu', values: { c_name: 'Kâğıt Havlu', c_qty: 3 }, relations: links },
+          appointments: [],
+        }) } as Response
+      }
+      if (url === '/api/dynamic-tables/rows/maint-1/detail') {
+        if (!detailAvailable) return { ok: false, json: async () => ({ error: 'Kayıt bulunamadı.' }) } as Response
+        return { ok: true, json: async () => ({
+          row: { id: 'maint-1', displayTitle: 'Klima Ünitesi', values: { m_name: 'Klima Ünitesi' }, relations: {} },
+          appointments: [],
+        }) } as Response
+      }
+      return originalFetch(url, init)
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    await act(async () => root.render(<Harness access={allOpen} />))
+    await flush()
+    await click(container.querySelectorAll('[role="tab"]')[3])
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 180)) })
+    expect(container.textContent).not.toContain('Stok Hareketleri')
+    expect(container.textContent).not.toContain('Alım & Gider Kayıtları')
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Giriş / Çıkış'))
+    expect(container.textContent).toContain('Bağlı kayıtlar:')
+    expect(container.textContent).not.toContain('Başlangıç Stok Girişi')
+    expect(container.textContent).not.toContain('Alım kaydı')
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Düzenle'))
+    await flush()
+    const form = Array.from(document.body.querySelectorAll('form')).find((element) => element.textContent?.includes('Kayıt Düzenle'))!
+    expect(form.textContent).not.toContain('Stok Hareketleri')
+    expect(form.textContent).not.toContain('Alım & Gider Kayıtları')
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    const update = fetchSpy.mock.calls.find(([url, init]) => url === '/api/dynamic-tables/rows/inv-1' && init?.method === 'PUT')
+    const relations = JSON.parse(String(update![1]?.body)).relations
+    expect(relations.c_mov).toBeUndefined()
+    expect(relations.c_exp).toBeUndefined()
+    expect(relations.c_link).toEqual(['maint-1'])
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Klima Ünitesi'))
+    await flush()
+    expect(fetchSpy.mock.calls.some(([url]) => url === '/api/dynamic-tables/rows/maint-1/detail')).toBe(true)
+    expect(document.body.textContent).toContain('Kayıt Detayı')
+    expect(document.body.textContent).not.toContain('Değişiklikleri Kaydet')
+    detailAvailable = false
+    await click(Array.from(document.body.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Kapat' && button.closest('form')))
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Klima Ünitesi'))
+    await flush()
+    expect(document.body.textContent).toContain('Kayıt bilgisi alınamadı.')
+    expect(document.body.textContent).not.toContain('Yükleniyor…')
+  })
+
+  it('birden fazla stok tablosunda zorunlu özel alanı olan tablo için hızlı kaydı engeller', async () => {
+    const secondTable = {
+      ...stockSchema.tables[0],
+      id: 't-second',
+      name: 'İkinci Depo',
+      columns: [
+        { ...stockSchema.tables[0].columns[0], id: 'second_name', tableId: 't-second' },
+        { ...stockSchema.tables[0].columns[1], id: 'second_qty', tableId: 't-second' },
+        { ...stockSchema.tables[0].columns[0], id: 'second_custom', tableId: 't-second', name: 'Seri No', isPrimaryTitle: false },
+      ],
+    }
+    const originalFetch = mockFetch()
+    const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/dynamic-tables/schema')) {
+        return { ok: true, json: async () => ({ ...stockSchema, tables: [...stockSchema.tables, secondTable] }) } as Response
+      }
+      if (url.startsWith('/api/dynamic-tables/stock/overview')) {
+        return { ok: true, json: async () => ({
+          ...stockOverview,
+          inventoryTableIds: ['t-inv', 't-second'],
+          moduleTables: [...stockOverview.moduleTables, {
+            tableId: 't-second', tableName: 'İkinci Depo', moduleRole: 'stock_inventory',
+            mapping: { quantityColumnId: 'second_qty' }, isAutoDetected: false,
+          }],
+        }) } as Response
+      }
+      return originalFetch(url, init)
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    vi.mocked(toast.error).mockClear()
+    await act(async () => root.render(<Harness access={allOpen} />))
+    await flush()
+    await click(container.querySelectorAll('[role="tab"]')[3])
+    await flush()
+    const tableSelector = container.querySelector<HTMLSelectElement>('select[aria-label="Görüntülenen stok tablosu"]')!
+    expect(tableSelector.options).toHaveLength(2)
+    await act(async () => { tableSelector.value = 't-second'; tableSelector.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Yeni Kalem'))
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Stok tablosu"]')!
+    await act(async () => { select.value = 't-second'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(container.querySelector('input[aria-label="Kategori"]')).toBeNull()
+    const name = container.querySelector<HTMLInputElement>('input[aria-label="Kalem adı"]')!
+    await type(name, 'Örnek')
+    await act(async () => { name.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(toast.error).toHaveBeenCalledWith('Zorunlu özel alanları doldurmak için tablodan kayıt ekleyin.')
+    expect(fetchSpy.mock.calls.some(([url, init]) => url === '/api/dynamic-tables/tables/t-second/rows' && init?.method === 'POST')).toBe(false)
   })
 
   it('İşletme Özet: Analiz Kartı Ekle, sabit Paket ve Abonelik kartı gösterir; Yeni hareket/trend rozetleri göstermez', async () => {
@@ -458,12 +790,7 @@ describe('İşletme ve Kayıtlar', () => {
     })
     vi.stubGlobal('fetch', fetchSpy)
 
-    function UrunHarness() {
-      const [section, setSection] = useState<IsletmeSection>('urunler')
-      return <IsletmeKayitlarTab section={section} onSectionChange={setSection} access={{ ozet: { visible: true }, ...allOpen }} onLocked={() => {}} scope="c1" />
-    }
-
-    await act(async () => root.render(<UrunHarness />))
+    await act(async () => root.render(<UrunHizmetSection scope="c1" />))
     await flush()
 
     await type(container.querySelector<HTMLInputElement>('#teklif-baslik')!, 'Alakasız ürün')
@@ -579,6 +906,19 @@ describe('İşletme ve Kayıtlar', () => {
           icon: 'bot',
           chip: 'mint',
         },
+        {
+          id: 'preset-ai-history',
+          title: 'Harcama Geçmişi',
+          sourceId: 'builtin:ai_usage',
+          kind: 'time',
+          aggregation: 'sum',
+          valueColumnId: 'costTry',
+          dateColumnId: 'date',
+          dateRange: '30d',
+          chart: 'line',
+          icon: 'credit',
+          chip: 'violet',
+        },
       ],
       cards: [],
       metrics: {},
@@ -669,12 +1009,21 @@ describe('İşletme ve Kayıtlar', () => {
         points: [{ label: 'Bugün', value: 14 }],
       },
     }
+    evalMap['preset-ai-history'] = { ...evalMap['preset-ai-spend'], id: 'preset-ai-history', title: 'Harcama Geçmişi', defaultChart: 'line' }
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         if (url.startsWith('/api/dynamic-tables/kpi/bootstrap')) {
           return { ok: true, json: async () => kpiBootstrap } as Response
+        }
+        if (url.endsWith('/kpi/suggest')) {
+          const { prompt } = JSON.parse(String(init?.body))
+          const preset = kpiBootstrap.presets.find(item => prompt.startsWith(item.title))
+          return Response.json({
+            reply: 'Uygun kart:',
+            suggestions: [{ preset, sourceName: 'Asistan', reason: 'Seçilen kart' }],
+          })
         }
         if (url.startsWith('/api/dynamic-tables/kpi/evaluate')) {
           const body = JSON.parse(String(init?.body || '{}'))
@@ -696,6 +1045,7 @@ describe('İşletme ve Kayıtlar', () => {
 
     await act(async () => root.render(<OzetLiveHarness />))
     await flush()
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === '/api/dynamic-tables/kpi/bootstrap?refresh=1')).toBe(true)
 
     const addBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Analiz Kartı Ekle'),
@@ -713,8 +1063,17 @@ describe('İşletme ve Kayıtlar', () => {
     for (const label of ['Aktif Görüşme', 'Aktif Hesap', 'Yapay Zeka Harcaması', 'Günlük Asistan Cevaplama']) {
       const chip = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.trim() === label)
       await click(chip)
+      await click(dialog.querySelector('textarea')?.parentElement?.querySelector('button'))
+      await flush()
+      await click(dialog.querySelector(`button[aria-label="${label} ekle"]`))
       await flush()
     }
+
+    const putCalls = vi.mocked(fetch).mock.calls.filter(([url, init]) =>
+      String(url).endsWith('/kpi/cards') && init?.method === 'PUT'
+    )
+    const firstSaved = JSON.parse(String(putCalls[0][1]?.body)).cards
+    expect(firstSaved.map((card: { id: string }) => card.id)).toEqual(['preset-live-calls'])
 
     const text = container.textContent || ''
     expect(text).toContain('Aktif Görüşme')
@@ -726,5 +1085,20 @@ describe('İşletme ve Kayıtlar', () => {
     expect(text).toContain('Günlük Asistan Cevaplama')
     expect(text).toContain('14')
     expect(text).toContain('Bu ay 42 cevaplama')
+
+    await click(Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Harcama Geçmişi'))
+    await click(dialog.querySelector('textarea')?.parentElement?.querySelector('button'))
+    await flush()
+    const choices = dialog.querySelector('[aria-label="Harcama Geçmişi grafik türleri"]')!
+    expect(choices.querySelector('[aria-checked="true"]')?.textContent).toBe('Çizgi')
+    await click(Array.from(choices.querySelectorAll('button')).find(button => button.textContent === 'Sütun'))
+    await flush()
+    expect(choices.querySelector('[aria-checked="true"]')?.textContent).toBe('Sütun')
+    const saves = vi.mocked(fetch).mock.calls.filter(([url, init]) =>
+      String(url).endsWith('/kpi/cards') && init?.method === 'PUT')
+    const updatedCards = JSON.parse(String(saves.at(-1)?.[1]?.body)).cards
+    expect(updatedCards.filter((card: { id: string }) => card.id === 'preset-ai-history')).toEqual([
+      expect.objectContaining({ id: 'preset-ai-history', chart: 'bar' }),
+    ])
   })
 })

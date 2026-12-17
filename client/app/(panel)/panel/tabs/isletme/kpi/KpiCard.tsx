@@ -1,26 +1,31 @@
 'use client'
 
-import { memo } from 'react'
-import { Pencil, Trash2 } from 'lucide-react'
+import { memo, useEffect, useRef } from 'react'
+import { Bell, Pencil, Trash2 } from 'lucide-react'
+import { toast } from 'react-hot-toast'
 import InfoTooltip from '../../../../../admin/components/ui/InfoTooltip'
 import { KpiChartView } from './KpiCharts'
-import type { KpiChartType, KpiMetric } from './kpi-types'
+import type { KpiCardConfig, KpiChartType, KpiMetric } from './kpi-types'
 import {
   CHIP_COLORS,
   formatKpiNumber,
   getKpiHeadline,
   getMetricIcon,
+  kpiAlertActive,
+  kpiAlertText,
 } from './kpi-utils'
 import s from './kpi.module.css'
 
 export const KpiCard = memo(function KpiCard({
   metric,
+  alertCard,
   chart,
   isEditing = false,
   onEdit,
   onRemove,
 }: {
   metric: KpiMetric
+  alertCard?: KpiCardConfig
   chart: KpiChartType
   isEditing?: boolean
   onEdit: (anchor: HTMLButtonElement) => void
@@ -30,6 +35,31 @@ export const KpiCard = memo(function KpiCard({
   const Icon = getMetricIcon(metric.icon)
   const chip = CHIP_COLORS[metric.chip] ?? CHIP_COLORS.brand
   const headline = getKpiHeadline(metric)
+  const active = alertCard?.alert ? kpiAlertActive(alertCard.alert, headline) : false
+  const condition = alertCard ? kpiAlertText(alertCard, metric.unit.prefix) : ''
+  const notified = useRef(false)
+  const alertKey = alertCard?.alert ? JSON.stringify([
+    alertCard.sourceId, alertCard.aggregation, alertCard.valueColumnId, alertCard.dateColumnId,
+    alertCard.dateRange, alertCard.filterColumnId, alertCard.filterValue,
+    alertCard.alert.operator, alertCard.alert.threshold,
+  ]) : ''
+  const previousAlertKey = useRef(alertKey)
+  useEffect(() => {
+    if (previousAlertKey.current !== alertKey) {
+      notified.current = false
+      previousAlertKey.current = alertKey
+    }
+    if (active && !notified.current) {
+      toast.error(`${metric.title} · ${condition} — ${formatKpiNumber(headline, metric.unit)}`, {
+        id: metric.id,
+        style: {
+          background: 'var(--card-bg)', color: 'var(--foreground)',
+          border: '1.5px solid var(--danger)', boxShadow: 'var(--pc-modal-shadow)',
+        },
+      })
+    }
+    notified.current = active
+  }, [active, alertKey, condition, headline, metric])
 
   const compact = activeChart === 'number'
   const lastSpace = metric.title.lastIndexOf(' ')
@@ -92,6 +122,12 @@ export const KpiCard = memo(function KpiCard({
           </button>
         </div>
       </header>
+      {alertCard && (
+        <div className={s.alertCondition} data-active={active}>
+          <Bell size={14} aria-hidden="true" />
+          <span>{active ? 'Uyarı' : 'İzleniyor'} · {condition}</span>
+        </div>
+      )}
 
       {compact ? (
         <div className={s.compactBody}>

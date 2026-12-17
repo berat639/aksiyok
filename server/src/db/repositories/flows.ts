@@ -88,6 +88,35 @@ export interface FlowNode {
     targetTableSlug?: string
     targetTableName?: string
     message?: string
+    repeatable?: boolean
+    clearFieldsOnEnter?: string[]
+    dynamicLookup?: {
+      searchColumnIds: string[]
+      resultColumnIds: string[]
+    }
+    lookupResult?: {
+      matchColumnId: string
+      displayColumnId: string
+      fallbackColumnId?: string
+      valueColumnId: string
+      displayLabel: string
+      valueLabel: string
+    }
+    stockLookup?: boolean
+    stockSearchColumnIds?: string[]
+    stockProductColumnId?: string
+    stockDisplayColumnId?: string
+    stockQueryField?: string
+    stockProductField?: string
+    stockQuantityColumnId?: string
+    stockQuantityField?: string
+    stockRepeat?: boolean
+    stockResponses?: {
+      available: string
+      empty: string
+      unknown: string
+      notFound: string
+    }
     variableName?: string
     variableValue?: string
     waitSeconds?: number
@@ -97,6 +126,71 @@ export interface FlowNode {
     eventTrigger?: FlowEventTrigger
     requireConfirmation?: boolean
     confirmationQuestion?: string
+  }
+}
+
+export function flowEndMessage(node: FlowNode, fields: Record<string, unknown>): string {
+  const message = node.type === 'FIELD' && node.data.lookupResult
+    ? node.data.description || 'Başka bir konuda yardımcı olabilir miyim?'
+    : node.data.message || 'Görüşmeyi kısa ve nazikçe tamamla.'
+  const result = node.data.lookupResult
+  if (result) {
+    const found = String(fields[`_col_exists__${result.matchColumnId}`] ?? '').trim().toLowerCase() === 'true'
+    if (!found) return `${result.displayLabel} bulunamadı. ${message}`
+    const display = String(fields[`_col__${result.displayColumnId}`] || (result.fallbackColumnId && fields[`_col__${result.fallbackColumnId}`]) || '').trim()
+    const raw = fields[`_col__${result.valueColumnId}`]
+    const value = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw.trim().replace(',', '.')) : NaN
+    const item = display ? `${result.displayLabel}: ${display}. ` : ''
+    return Number.isFinite(value)
+      ? `${item}${result.valueLabel}: ${value}. ${message}`
+      : `${item}${result.valueLabel} bilgisi bulunamadı. ${message}`
+  }
+  const columnId = node.data.stockQuantityColumnId
+  if (!columnId) return node.data.stockResponses?.unknown || message
+  const raw = fields[`_col__${columnId}`]
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw.trim().replace(',', '.')) : NaN
+  const responses = node.data.stockResponses
+  if (responses) {
+    const productId = node.data.stockProductColumnId
+    const found = productId && String(fields[`_col_exists__${productId}`] ?? '').trim().toLowerCase() === 'true'
+    if (!found) return responses.notFound
+    if (!Number.isFinite(value) || value < 0) return responses.unknown
+    const display = node.data.stockDisplayColumnId
+      ? String(fields[`_col__${node.data.stockDisplayColumnId}`] || (node.data.stockQueryField && fields[node.data.stockQueryField]) || '').trim()
+      : ''
+    const product = display ? ` Ürün: ${display}.` : ''
+    if (value === 0) return node.data.stockDisplayColumnId ? `${responses.empty}${product} Güncel stok miktarı: 0.` : responses.empty
+    return `${responses.available}${product} Güncel stok miktarı: ${value}.`
+  }
+  if (!Number.isFinite(value) || value <= 0) return 'Ürünün stok miktarı doğrulanamadı. Lütfen işletmeyle iletişime geçin.'
+  return `${message} Güncel stok miktarı: ${value}.`
+}
+
+export function lookupFollowup(node: FlowNode, fields: Record<string, unknown>, returning: boolean): string | undefined {
+  const key = node.data.fieldName
+  if (!key) throw new Error('Devam sorusunun alan adı eksik.')
+  if (!returning) return flowEndMessage(node, fields)
+  const answer = String(fields[key] ?? '').trim().toLocaleLowerCase('tr-TR')
+  if (['false', 'hayır', 'hayir', '0', 'yok'].includes(answer)) return undefined
+  return 'Yeni soruyu mevcut bilgi tabanı veya tanımlı akış kapsamında yanıtla. Konu belirtilmediyse konuyu sor. Başka isteği kalmadığını söyleyene kadar görüşmeyi bitirme.'
+}
+
+export function stockQuestionMessage(node: FlowNode, fields: Record<string, unknown>): string {
+  return `${flowEndMessage(node, fields)} ${node.data.description || 'Başka bir ürün sorgulamak ister misiniz?'}`
+}
+
+export function resetStockRepeatFields(node: FlowNode, fields: Record<string, unknown>): void {
+  const { conditionField, stockProductField, stockProductColumnId, stockQuantityField, stockQuantityColumnId } = node.data
+  for (const key of [
+    conditionField,
+    stockProductField,
+    stockProductField && `_exists__${stockProductField}`,
+    stockProductColumnId && `_col__${stockProductColumnId}`,
+    stockProductColumnId && `_col_exists__${stockProductColumnId}`,
+    stockQuantityField,
+    stockQuantityColumnId && `_col__${stockQuantityColumnId}`,
+  ]) {
+    if (key) delete fields[key]
   }
 }
 
@@ -884,6 +978,10 @@ export function flowToPromptText(flow: ConversationFlow): string {
         step++
         break
       case 'FIELD': {
+        if (node.data.lookupResult) {
+          lines.push(`${prefix}${step++}. Sorgu sonucunu ve varsa ${node.data.lookupResult.valueLabel} bilgisini aktar. "${node.data.description}" diye sor ve yanıtı bekle. Yeni soruları bilgi tabanına göre yanıtla. Yalnızca başka konu kalmadığında ${node.data.fieldName} alanını hayır olarak güncelle.`)
+          break
+        }
         const readableField =
           node.data.sourceTableName && node.data.sourceColumnName
             ? `${node.data.sourceTableName} · ${node.data.sourceColumnName} (${node.data.fieldName})`

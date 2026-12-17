@@ -163,7 +163,7 @@ function buildUserPrompt(summary: Required<FlowNodeSummaryInput>): string {
   if (summary.warnings.length > 0) {
     lines.push(`Uyarı: ${summary.warnings.join(' | ')}`)
   }
-  lines.push('Bu adımı klinik personeline tek paragrafta, sade ve doğal Türkçe ile kısaca anlat.')
+  lines.push('Bu adımı işletme personeline tek paragrafta, sade ve doğal Türkçe ile kısaca anlat.')
   return lines.join('\n')
 }
 

@@ -1095,10 +1095,25 @@
   color: var(--foreground);
 }
 
-.dropDivider {
-  height: 1px;
-  background: var(--input-border);
-  margin: 1px 0;
+.alertCondition {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  background: var(--pc-tint);
+  border: 1px solid var(--pc-border);
+  border-radius: 9px;
+  color: var(--pc-tint-fg);
+  box-shadow: var(--pc-clay-pale);
+  font-size: 12px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.alertCondition[data-active='true'] {
+  color: var(--danger);
+  background: var(--card-bg);
+  border-color: var(--danger);
 }
 
 .moreToggle {
@@ -1130,29 +1145,289 @@
   background: var(--card-inner);
 }
 
-.presetGrid {
+.aiChat {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.aiChatLog {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 48px;
+  max-height: 190px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 11px;
+  background: var(--card-inner);
+  box-shadow: var(--pc-neo-inset);
+  color: var(--foreground);
+  overscroll-behavior: contain;
+}
+
+.aiPresetGrid {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
 }
 
-.presetChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+.aiPresetButton {
+  max-width: 100%;
+  padding: 5px 8px;
   border: 1px solid var(--input-border);
   border-radius: 9px;
-  background: var(--card-inner);
+  background: var(--card-bg);
+  box-shadow: var(--pc-clay-btn);
   color: var(--foreground);
   font: inherit;
   font-size: 11.5px;
   font-weight: 700;
+  text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.presetChip:hover {
+.aiPresetButton:hover {
   border-color: var(--pc-blue);
+}
+
+.aiUserMessage,
+.aiAssistantMessage {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 9px;
+  background: var(--card-bg);
+  color: var(--foreground);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.aiUserMessage {
+  background: var(--pc-tint);
+  color: var(--pc-tint-fg);
+}
+
+.aiUserMessage strong,
+.aiAssistantMessage strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.aiUserMessage p,
+.aiAssistantMessage > p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.aiSuggestionList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.aiSuggestionCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 7px;
+  align-items: start;
+  padding: 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--card-inner);
+  box-shadow: var(--pc-neo-subcard);
+}
+
+.aiSuggestionTitle {
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 11.5px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.aiSuggestionSource {
+  grid-column: 1;
+  color: var(--foreground-3);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.aiSuggestionReason {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  color: var(--foreground-2);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.aiChartChoices {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 3px;
+}
+
+.aiChartChoice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--card-bg);
+  box-shadow: var(--pc-clay-btn);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.aiChartSingle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--card-bg);
+  box-shadow: var(--pc-clay-pale);
+  color: var(--foreground);
+  font-size: 10.5px;
+}
+
+.aiChartChoiceOn {
+  composes: aiChartChoice;
+  border-color: #1d4ed8;
+  background: linear-gradient(180deg, #2563eb, #1d4ed8);
+  box-shadow: var(--pc-clay-primary);
+  color: #ffffff;
+}
+
+.aiChartChoice:disabled,
+.aiChartChoiceOn:disabled {
+  border-color: var(--input-border);
+  background: var(--input-bg);
+  color: var(--foreground-3);
+  cursor: default;
+}
+
+.aiChartChoice:focus-visible,
+.aiChartChoiceOn:focus-visible {
+  outline: 2px solid var(--pc-blue);
+  outline-offset: 2px;
+}
+
+.aiAddButton {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid var(--pc-border);
+  border-radius: 8px;
+  background: var(--pc-tint);
+  box-shadow: var(--pc-clay-btn);
+  color: var(--pc-tint-fg);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.aiAddButton:disabled {
+  border-color: var(--input-border);
+  background: var(--card-inner);
+  color: var(--foreground-3);
+  cursor: default;
+}
+
+.aiComposer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aiPrompt {
+  width: 100%;
+  min-height: 56px;
+  max-height: 110px;
+  resize: vertical;
+  padding: 8px 9px;
+  border: 1px solid var(--input-border);
+  border-radius: 9px;
+  background: var(--input-bg);
+  box-shadow: var(--pc-neo-inset);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  box-sizing: border-box;
+}
+
+.aiPrompt:focus {
+  border-color: var(--pc-blue);
+}
+
+.aiComposerControls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.aiSendButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 31px;
+  padding: 5px 10px;
+  border: 1px solid #1d4ed8;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  box-shadow: var(--pc-clay-primary);
+  color: #ffffff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.aiSendButton:disabled {
+  border-color: var(--input-border);
+  background: var(--input-bg);
+  color: var(--foreground-3);
+  cursor: not-allowed;
+}
+
+.aiSendButton:focus-visible,
+.aiPresetButton:focus-visible,
+.aiAddButton:focus-visible,
+.aiPrompt:focus-visible,
+.aiChatLog:focus-visible {
+  outline: 2px solid var(--pc-blue);
+  outline-offset: 2px;
+}
+
+.aiLoadingText {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--foreground-2);
 }
 
 /* Sığan, sadece başlık+ikon içeren kompakt 3 sütunlu grafik görünümü ızgarası */

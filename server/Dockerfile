@@ -19,6 +19,7 @@ COPY server/ ./server/
 # Shared, dependency-free pricing rules are used by both server and client.
 COPY client/lib/treatment-pricing.ts ./client/lib/treatment-pricing.ts
 COPY client/lib/notification-channels.ts ./client/lib/notification-channels.ts
+COPY client/lib/kpi-chart-options.ts ./client/lib/kpi-chart-options.ts
 COPY data/ ./data/
 
 RUN chmod +x /app/server/docker-entrypoint.sh

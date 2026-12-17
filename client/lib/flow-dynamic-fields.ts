@@ -1081,6 +1081,7 @@ export interface FlowModuleConfigHint {
   targetTableId?: string | null
   isEnabled?: boolean
   enabled?: boolean
+  mapping?: { quantityColumnId?: string | null }
 }
 
 export type ClinicSectorKind =
@@ -1122,6 +1123,7 @@ export type DynamicTemplateKey =
   | 'outbound'
   | 'web'
   | 'whatsapp'
+  | `stock_lookup:${string}`
 
 export interface DynamicFlowTemplateOption {
   id: DynamicTemplateKey
@@ -1482,6 +1484,7 @@ export function getDynamicTemplateOptions(
   profile: ClinicDynamicProfile,
   tables: DynamicTableDef[] = [],
   direction?: 'inbound' | 'outbound' | 'web' | 'whatsapp',
+  moduleConfigs: FlowModuleConfigHint[] = [],
 ): DynamicFlowTemplateOption[] {
   const realCount = tables.filter((t) => !isVirtualAppointmentTable(t.id)).length
   const primaryLabel = profile.primaryTable?.name || profile.entitySingular
@@ -1529,10 +1532,31 @@ export function getDynamicTemplateOptions(
     },
   ]
 
-  if (!direction) return all.filter((o) => o.id !== 'full_asterisk' && o.id !== 'quick_note')
-  if (direction === 'inbound') return all.filter((o) => o.id === 'inbound' || o.id === 'full_asterisk' || o.id === 'quick_note')
-  if (direction === 'web') return all.filter((o) => o.id === 'web' || o.id === 'quick_note')
-  return all.filter((o) => o.direction === direction)
+  const stockTables = stockLookupTables(tables, moduleConfigs)
+  const stockOptions: DynamicFlowTemplateOption[] = stockTables.map(({ table }) => ({
+    id: `stock_lookup:${table.id}`,
+    direction: direction || 'inbound',
+    label: stockTables.length === 1 ? '📦 Stok Sorgulama' : `📦 Stok Sorgulama · ${table.name}`,
+    description: 'Ürün adı veya stok koduyla güncel stok miktarını sorgular.',
+  }))
+  if (!direction) return [...all.filter((o) => o.id !== 'full_asterisk' && o.id !== 'quick_note'), ...stockOptions]
+  if (direction === 'inbound') return [...all.filter((o) => o.id === 'inbound' || o.id === 'full_asterisk' || o.id === 'quick_note'), ...stockOptions]
+  if (direction === 'web') return [...all.filter((o) => o.id === 'web' || o.id === 'quick_note'), ...stockOptions]
+  return [...all.filter((o) => o.direction === direction), ...stockOptions]
+}
+
+function stockLookupTables(tables: DynamicTableDef[], modules: FlowModuleConfigHint[]) {
+  return tables.flatMap((table) => {
+    const config = modules.find((item) => (item.tableId || item.targetTableId) === table.id)
+    if (!config || config.moduleRole !== 'stock_inventory' || config.enabled === false || config.isEnabled === false) return []
+    const code = table.columns.find((column) => column.fieldType === 'text' && (column.slug === 'stok_kodu' || column.slug === 'stock_code' || column.config?.autoStockCode === true))
+    const name = table.columns.find((column) => column.isPrimaryTitle && column.fieldType === 'text' && column.id !== code?.id)
+      || table.columns.find((column) => column.fieldType === 'text' && /^(urun_adi|product_name)$/.test(column.slug))
+    const quantity = config?.mapping
+      ? table.columns.find((column) => column.id === config.mapping?.quantityColumnId && column.fieldType === 'number')
+      : table.columns.find((column) => column.fieldType === 'number' && /(miktar|mevcut|adet|quantity)/i.test(`${column.name} ${column.slug}`))
+    return (name || code) && quantity ? [{ table, name, code, quantity }] : []
+  })
 }
 
 export function buildFieldNodeDataForColumn(
@@ -1665,6 +1689,7 @@ export function buildDynamicSampleFlow(
   tables: DynamicTableDef[] = [],
   explicitProfile?: ClinicDynamicProfile,
   relationTitlesByTableId?: RelationTitlesByTableId,
+  moduleConfigs: FlowModuleConfigHint[] = [],
 ): { nodes: Array<Record<string, any>>; edges: Array<Record<string, any>> } {
   const normalizedKey =
     templateId === 'fast_survey'
@@ -1678,6 +1703,54 @@ export function buildDynamicSampleFlow(
             : templateId
 
   const profile = explicitProfile || inferClinicDynamicProfile(tables)
+  if (normalizedKey.startsWith('stock_lookup:')) {
+    const stock = stockLookupTables(tables, moduleConfigs).find(({ table }) => table.id === normalizedKey.slice('stock_lookup:'.length))
+    if (!stock) throw new Error('Stok tablosu veya gerekli ürün ve miktar sütunları bulunamadı.')
+    const searchColumn = stock.name || stock.code!
+    const searchColumns = [stock.name, stock.code].filter((column): column is DynamicColumnDef => Boolean(column))
+    const nameRule = {
+      ...buildConditionRuleForBranchColumn(stock.table, searchColumn),
+      operator: 'existsInTable',
+      value: '',
+    }
+    const question = stock.name && stock.code ? 'Ürün adını veya stok kodunu paylaşır mısınız?' : stock.name ? 'Ürün adını paylaşır mısınız?' : 'Stok kodunu paylaşır mısınız?'
+    return {
+      nodes: [
+        { id: 'start', type: 'startNode', position: { x: 300, y: 20 }, data: { label: 'Karşılama', greeting: 'Merhaba, hangi ürünün stok durumunu öğrenmek istersiniz?' } },
+        { id: 'product', type: 'fieldNode', position: { x: 300, y: 150 }, data: { ...buildFieldNodeDataForColumn(stock.table, searchColumn, question), required: true } },
+        { id: 'lookup', type: 'conditionNode', position: { x: 300, y: 280 }, data: {
+          ...buildConditionNodeData(nameRule, 'Ürün bulundu mu?'),
+          dynamicLookup: { searchColumnIds: searchColumns.map(column => column.id), resultColumnIds: [...searchColumns.map(column => column.id), stock.quantity.id] },
+        } },
+        { id: 'stock_result', type: 'fieldNode', position: { x: 300, y: 450 }, data: {
+          label: 'Stok miktarı ve devam sorusu',
+          fieldName: 'baska_konu_var',
+          fieldType: 'boolean',
+          required: true,
+          description: 'Başka bir konuda yardımcı olabilir miyim?',
+          lookupResult: {
+            matchColumnId: searchColumn.id,
+            displayColumnId: searchColumn.id,
+            fallbackColumnId: stock.code?.id,
+            valueColumnId: stock.quantity.id,
+            displayLabel: stock.name ? 'Ürün' : 'Stok kodu',
+            valueLabel: stock.quantity.name,
+          },
+        } },
+        { id: 'end', type: 'endNode', position: { x: 300, y: 610 }, data: {
+          label: 'Görüşmeyi Bitir',
+          message: 'İyi günler dileriz.',
+        } },
+      ],
+      edges: [
+        { id: 's_product', source: 'start', target: 'product' },
+        { id: 'product_lookup', source: 'product', target: 'lookup' },
+        { id: 'lookup_yes', source: 'lookup', target: 'stock_result', sourceHandle: 'true', label: 'Evet' },
+        { id: 'lookup_no', source: 'lookup', target: 'stock_result', sourceHandle: 'false', label: 'Hayır' },
+        { id: 'result_end', source: 'stock_result', target: 'end' },
+      ],
+    }
+  }
   const {
     primaryTable,
     secondaryTable,

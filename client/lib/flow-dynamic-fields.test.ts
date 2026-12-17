@@ -5,18 +5,82 @@ import {
   applyDynamicColumnToFieldData,
   buildBooleanFieldSet,
   buildDynamicFieldKey,
+  buildDynamicSampleFlow,
   buildDynamicTableExistsKey,
   buildFieldLabelMap,
   evaluateLocalConditionNode,
   formatDynamicColumnDisplayLabel,
   formatDynamicTableIcon,
   getOperatorsForFieldKind,
+  getDynamicTemplateOptions,
+  inferClinicDynamicProfile,
   inferConditionFieldKind,
   mapDynamicColumnToFlowField,
   parseComparableNumberOrDate,
   resolveDynamicColumnMeta,
   sanitizeFlowSlug,
 } from './flow-dynamic-fields'
+
+describe('stok sorgulama şablonu', () => {
+  const makeStock = (): DynamicTableDef => ({
+    ...SAMPLE_TABLES[0],
+    id: 'stock',
+    name: 'Ofis Malzemeleri',
+    slug: 'ofis_malzemeleri',
+    columns: [
+      { ...SAMPLE_TABLES[0].columns[0], id: 'product', tableId: 'stock', name: 'Ürün', slug: 'urun' },
+      { ...SAMPLE_TABLES[0].columns[1], id: 'actual', tableId: 'stock', name: 'Gerçek Stok', slug: 'gercek_stok', fieldType: 'number' },
+      { ...SAMPLE_TABLES[0].columns[1], id: 'quantity', tableId: 'stock', name: 'Sevkedilebilir Stok', slug: 'sevkedilebilir_stok', fieldType: 'number' },
+      { ...SAMPLE_TABLES[0].columns[0], id: 'code', tableId: 'stock', name: 'Stok Kodu', slug: 'stok_kodu', isPrimaryTitle: false },
+    ],
+  })
+  const modules = [{ tableId: 'stock', moduleRole: 'stock_inventory', enabled: true, mapping: { quantityColumnId: 'quantity' } }]
+
+  it('her kanalda etkin stok tablosuna bağlı seçenek oluşturur', () => {
+    const stock = makeStock()
+    const profile = inferClinicDynamicProfile([stock], [], modules)
+    for (const direction of ['inbound', 'outbound', 'web', 'whatsapp'] as const) {
+      expect(getDynamicTemplateOptions(profile, [stock], direction, modules)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'stock_lookup:stock', label: '📦 Stok Sorgulama' }),
+      ]))
+    }
+    expect(getDynamicTemplateOptions(profile, [stock], 'web', [{ ...modules[0], enabled: false }]).map(option => option.id)).not.toContain('stock_lookup:stock')
+    expect(getDynamicTemplateOptions(profile, [stock], 'web', [{ ...modules[0], mapping: { quantityColumnId: null } }]).map(option => option.id)).not.toContain('stock_lookup:stock')
+  })
+
+  it('arama ve miktar dallarını doğru sütunlara bağlar', () => {
+    const stock = makeStock()
+    const { nodes, edges } = buildDynamicSampleFlow('stock_lookup:stock', [stock], undefined, undefined, modules)
+    expect(nodes.some(node => node.type === 'actionNode')).toBe(false)
+    expect(nodes.find(node => node.id === 'lookup')?.data).toMatchObject({ operator: 'existsInTable', sourceTableId: 'stock', sourceColumnId: 'product', dynamicLookup: { searchColumnIds: ['product', 'code'], resultColumnIds: ['product', 'code', 'quantity'] } })
+    expect(nodes.filter(node => node.type === 'endNode')).toHaveLength(1)
+    expect(nodes.find(node => node.id === 'product')?.data.description).toContain('Ürün adını veya stok kodunu')
+    expect(nodes.find(node => node.id === 'stock_result')?.data).toMatchObject({
+      fieldType: 'boolean',
+      description: 'Başka bir konuda yardımcı olabilir miyim?',
+      lookupResult: { matchColumnId: 'product', displayColumnId: 'product', valueColumnId: 'quantity', valueLabel: 'Sevkedilebilir Stok' },
+    })
+    expect(nodes.find(node => node.id === 'end')?.data).toMatchObject({ label: 'Görüşmeyi Bitir' })
+    expect(nodes.find(node => node.id === 'stock_result')?.data.stockResponses).toBeUndefined()
+    expect(edges.some(edge => edge.source === 'end')).toBe(false)
+    expect(edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'lookup', sourceHandle: 'false', target: 'stock_result' }),
+      expect.objectContaining({ source: 'lookup', sourceHandle: 'true', target: 'stock_result' }),
+      expect.objectContaining({ source: 'stock_result', target: 'end' }),
+    ]))
+    expect(() => buildDynamicSampleFlow('stock_lookup:missing', [stock], undefined, undefined, modules)).toThrow()
+  })
+
+  it('yalnızca ürün adı veya yalnızca stok kodu olan tabloları da destekler', () => {
+    const stock = makeStock()
+    for (const id of ['product', 'code']) {
+      const table = { ...stock, columns: stock.columns.filter(column => column.id === id || column.id === 'quantity') }
+      const { nodes } = buildDynamicSampleFlow('stock_lookup:stock', [table], undefined, undefined, modules)
+      expect(nodes.find(node => node.id === 'lookup')?.data.dynamicLookup.searchColumnIds).toEqual([id])
+      expect(nodes.find(node => node.id === 'product')?.data.description).toContain(id === 'code' ? 'Stok kodunu' : 'Ürün adını')
+    }
+  })
+})
 
 const SAMPLE_TABLES: DynamicTableDef[] = [
   {

@@ -65,7 +65,7 @@ export async function resolveCall(query: Record<string,unknown>) {
     : did
       ? (candidates.length===1 ? candidates[0] : (source && candidates.some(c=>c.clinic_id===source.clinic_id) ? source : (rows.length===1 ? rows[0] : null)))
       : (source || byClinicId || (rows.length===1 ? rows[0] : null))
-  if (!row || (source && source.clinic_id!==row.clinic_id) || (outbound && query.clinicId && query.clinicId!==row.clinic_id)) throw new SetupError('Çağrı kliniği güvenle eşleştirilemedi',403)
+  if (!row || (source && source.clinic_id!==row.clinic_id) || (outbound && query.clinicId && query.clinicId!==row.clinic_id)) throw new SetupError('Çağrının işletmesi güvenle eşleştirilemedi',403)
   const id=String(row.clinic_id)
   let caller: string
   try {caller=phone(String(query.caller))} catch {caller=String(query.caller || '').replace(/[^0-9+]/g,'') || 'unknown'}

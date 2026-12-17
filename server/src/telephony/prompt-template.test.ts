@@ -67,7 +67,7 @@ describe('Platform system prompt templates (P2 keys)', () => {
       'Sen işletmenin yapay zeka sesli/yazılı asistanısın. Yalnızca Türkçe, doğal, nazik ve kısa (1-3 cümle) yanıt ver.',
     )
     expect(getDefaultPromptValue('prompt.simulator_system_rules', 'dental_clinic')).toBe(
-      'Sen bir diş kliniğinin yapay zeka sesli/yazılı asistanısın. Yalnızca Türkçe, doğal, nazik ve kısa (1-3 cümle) yanıt ver.',
+      'Sen bir diş sağlığı işletmesinin yapay zeka sesli/yazılı asistanısın. Yalnızca Türkçe, doğal, nazik ve kısa (1-3 cümle) yanıt ver.',
     )
     expect(getDefaultPromptValue('prompt.simulator_voice_flow_rules')).toBe(
       'AKIŞ YÖNETİMİ: Müşteri yeni veya düzeltilmiş bilgi verdiğinde önce akisBilgisiGuncelle aracını çağır ve araçtan gelen sıradaki görevi uygula. Bilgi bankasında aranacak sorular için bilgiBankasindaAra aracını kullan.',

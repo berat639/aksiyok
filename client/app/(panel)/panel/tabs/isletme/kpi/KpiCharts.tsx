@@ -90,11 +90,12 @@ function TableView({ metric }: { metric: KpiMetric }) {
     rows = metric.points.map((p) => [p.label, formatKpiNumber(p.value, metric.unit)])
   } else if (metric.kind === 'breakdown') {
     const total = metric.items.reduce((sum, i) => sum + i.value, 0)
-    head = ['Grup', 'Değer', 'Pay']
+    const showShares = metric.showShares !== false
+    head = showShares ? ['Grup', 'Değer', 'Pay'] : ['Grup', 'Değer']
     rows = metric.items.map((i) => [
       i.name,
       formatKpiNumber(i.value, metric.unit),
-      total > 0 ? `%${Math.round((i.value / total) * 100)}` : '%0',
+      ...(showShares ? [total > 0 ? `%${Math.round((i.value / total) * 100)}` : '%0'] : []),
     ])
   } else {
     head = ['Bilgi', 'Değer']

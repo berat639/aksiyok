@@ -334,7 +334,7 @@ export const platformPlugin = new Elysia({ prefix: '/api/platform' })
         return { error: error.message }
       }
       set.status = 400
-      return { error: error instanceof Error ? error.message : 'Klinik durumu güncellenemedi.' }
+      return { error: error instanceof Error ? error.message : 'İşletme durumu güncellenemedi.' }
     }
   }, {
     params: clinicParams,
@@ -423,7 +423,7 @@ export const platformPlugin = new Elysia({ prefix: '/api/platform' })
         return { error: error.message }
       }
       set.status = 400
-      return { error: error instanceof Error ? error.message : 'Klinik yöneticileri alınamadı.' }
+      return { error: error instanceof Error ? error.message : 'İşletme yöneticileri alınamadı.' }
     }
   }, { params: clinicParams })
   .post('/clinics/:clinicId/admins/seed', async ({ params, body, cookie, request, set }) => {

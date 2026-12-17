@@ -52,7 +52,7 @@ const INITIAL_SUGGESTIONS: Array<{ label: string; prompt: string }> = [
   {
     label: 'Klinik Tedavi Planı',
     prompt:
-      'Kliniğimiz için hastalar, sorumlu hekimler, tedavi planları (diş/çene bölgesi, yüzeyler, katman, fiyat, iskonto, TDB kontrol hatırlatma, röntgen ve onam durumu), tedaviler kataloğu, bağlı endikasyonlar ve sarf malzemeler listelerini tam bağlantılı oluştur.',
+      'İşletmemiz için hastalar, sorumlu hekimler, tedavi planları (diş/çene bölgesi, yüzeyler, katman, fiyat, iskonto, TDB kontrol hatırlatma, röntgen ve onam durumu), tedaviler kataloğu, bağlı endikasyonlar ve sarf malzemeler listelerini tam bağlantılı oluştur.',
   },
 ]
 

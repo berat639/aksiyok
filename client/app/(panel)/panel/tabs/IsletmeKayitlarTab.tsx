@@ -16,6 +16,7 @@ import {
 import {
   isBusinessProfileFilled,
   loadBusinessProfile,
+  loadSharedBusinessProfile,
   profileCompletion,
   type BusinessProfile,
 } from '@/lib/business-profile'
@@ -57,10 +58,11 @@ export const ISLETME_SECTIONS: {
   {
     id: 'genel',
     title: 'Genel İşletme Bilgileri',
-    subtitle: 'İşletme adı, amblem, kategori, konum, adres tarifi ve çalışma saatleri.',
+    subtitle: 'İşletme adı, amblem, konum, adres tarifi ve çalışma saatleri.',
     icon: Building2,
     tone: 'brand',
   },
+  /*
   {
     id: 'urunler',
     title: 'Ürün ve Hizmet Bilgileri',
@@ -68,6 +70,7 @@ export const ISLETME_SECTIONS: {
     icon: Package,
     tone: 'mint',
   },
+  */
   {
     id: 'personel',
     title: 'Personel ve Mesai',
@@ -126,8 +129,13 @@ export default function IsletmeKayitlarTab({
   const [profileLoaded, setProfileLoaded] = useState(false)
 
   useEffect(() => {
+    let alive = true
     setProfile(loadBusinessProfile(scope))
     setProfileLoaded(true)
+    void loadSharedBusinessProfile(scope).then((shared) => {
+      if (alive && shared) setProfile(shared)
+    }).catch((error) => console.error('İşletme bilgileri sunucudan yüklenemedi:', error))
+    return () => { alive = false }
   }, [scope])
 
   const profileFilled = isBusinessProfileFilled(profile)

@@ -76,7 +76,7 @@ export async function transferCall(channel: string, targetNumber: string, clinic
   if (!config && row?.draft) config = decrypt(row.draft as import('../integrations/managed/model').Config)
   if (!config) return {success:false,message:'Telefon bağlantısı etkin değil'}
   const expected = await sendAmiAction({Action:'Getvar',Channel:channel,Variable:'VOICEAI_CLINIC_ID'})
-  if (!expected.success || !expected.raw?.includes(`Value: ${id}\r\n`)) return {success:false,message:'Çağrı kliniği doğrulanamadı'}
+  if (!expected.success || !expected.raw?.includes(`Value: ${id}\r\n`)) return {success:false,message:'Çağrının işletmesi doğrulanamadı'}
   const target = test ? config.transferNumber : phone(targetNumber)
   if (!target) return {success:false,message:'Aktarım numarası tanımlı değil'}
   const dialCallerId = sipDialNumber(config.callerId!)
@@ -101,7 +101,7 @@ export async function initiateOutboundCall(customerNumber: string, clinicId: str
     }
     if (row?.draft) config = decrypt(row.draft as import('../integrations/managed/model').Config)
   }
-  if(!config)return {success:false,message:'Klinik telefon bağlantısı etkin değil'}
+  if(!config)return {success:false,message:'İşletme telefon bağlantısı etkin değil'}
   const { reconcileAsterisk } = await import('../integrations/managed/asterisk')
   await reconcileAsterisk().catch(() => {})
   const number=phone(customerNumber)

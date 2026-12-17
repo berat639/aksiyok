@@ -312,6 +312,37 @@
   background: var(--card-bg);
 }
 
+.simpleScrollHint {
+  padding: 6px 12px;
+  color: var(--foreground-3);
+  background: var(--card-bg);
+  font-size: 11px;
+}
+
+.simpleActionHeader,
+.simpleActionCell {
+  position: sticky;
+  right: 0;
+}
+
+.simpleActionHeader {
+  z-index: 6;
+}
+
+.simpleActionCell {
+  z-index: 4;
+}
+
+@container (max-width: 600px) {
+  .simpleActionHeader {
+    right: auto;
+  }
+
+  .simpleActionCell {
+    position: static;
+  }
+}
+
 .dataTable {
   width: 100%;
   border-collapse: collapse;

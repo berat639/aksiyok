@@ -47,7 +47,7 @@ export function credentialsFor(clinic: Clinic): WhatsAppCredentials {
   }
   const automatic = automaticEvolutionConfig(clinic)
   if (automatic) return automatic
-  throw new Error('Evolution API sunucu adresi veya API anahtarı henüz tanımlanmamış. Lütfen Sunucu Bağlantı Ayarları bölümünden Evolution bilgilerini girin.')
+  throw new Error('WhatsApp sunucu adresi veya bağlantı anahtarı henüz tanımlanmamış. Lütfen Sunucu Bağlantı Ayarları bölümünden bilgileri girin.')
 }
 export function normalizeWhatsAppTemplates(raw: unknown): WhatsAppTemplateDefinition[] {
   if (!Array.isArray(raw)) return []
@@ -279,7 +279,7 @@ export async function saveWhatsAppConfig(
   const clinic = await ensureAutomaticEvolutionConfig(id)
   const automatic = automaticEvolutionConfig(clinic)
   const rawBaseUrl = input.baseUrl?.trim() || clinic.evolutionBaseUrl || automatic?.baseUrl || process.env.EVOLUTION_API_URL?.trim() || ''
-  if (!rawBaseUrl) throw new Error('Evolution sunucu adresini (Base URL) girin.')
+  if (!rawBaseUrl) throw new Error('WhatsApp sunucu adresini girin.')
   const baseUrl = validateEvolutionUrl(rawBaseUrl)
   const instanceName = (input.instanceName?.trim() || clinic.evolutionInstanceName || automatic?.instanceName || `voiceai-${clinic.id}`).trim()
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(instanceName)) throw new Error('Bağlantı adı 1–80 harf, rakam, tire veya alt çizgi içermeli.')
@@ -293,7 +293,7 @@ export async function saveWhatsAppConfig(
   const apiKey = input.apiKey?.trim()
     ? sealSecret(input.apiKey.trim())
     : clinic.evolutionApiKey || (automatic ? sealSecret(automatic.apiKey) : null)
-  if (!apiKey) throw new Error('Evolution API anahtarını girin.')
+  if (!apiKey) throw new Error('WhatsApp bağlantı anahtarını girin.')
   const expectedPhone = input.expectedPhone !== undefined
     ? (input.expectedPhone.trim() ? normalizePhone(input.expectedPhone.trim()) : null)
     : clinic.whatsappExpectedPhone
@@ -887,7 +887,7 @@ export async function syncEvolutionContacts(clinicId: string): Promise<{ syncedC
   await ensureWhatsAppSetupSchema()
   const clinic = await ensureAutomaticEvolutionConfig(clinicId)
   if (clinic.whatsappProvider === 'n8n_meta') {
-    throw new Error('Telefon rehberi eşitleme yalnızca Evolution bağlantısında kullanılabilir.')
+    throw new Error('Telefon rehberi eşitleme yalnızca karekod bağlantısında kullanılabilir.')
   }
   const creds = credentialsFor(clinic)
   const excludedPhone = clinic.whatsappLinkedPhone || clinic.whatsappExpectedPhone || null

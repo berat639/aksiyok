@@ -13,6 +13,7 @@ import {
   getDynamicFinanceOverview,
   getDynamicStockOverview,
   migrateLegacyModuleData,
+  resolveEffectiveModuleTables,
   type FinanceChartPeriod,
   type ModuleStarterPackKey,
 } from '../services/dynamic-finance-stock'
@@ -31,6 +32,7 @@ import {
   saveKpiCards,
   type KpiCardConfig,
 } from '../services/dynamic-kpi'
+import { suggestKpiPresets } from '../services/dynamic-kpi-ai'
 import {
   generateOfferingsWithGemini,
   validateOfferingWithGemini,
@@ -85,12 +87,15 @@ export const dynamicTablesPlugin = new Elysia({ prefix: '/api/dynamic-tables' })
       set.status = 401
       return { error: 'Oturum geçersiz' }
     }
-    const [schema, allowed] = await Promise.all([
-      getStudioSchema(),
+    const [{ schema, resolved }, allowed] = await Promise.all([
+      resolveEffectiveModuleTables(),
       canManageSchema(user),
     ])
     return {
       ...schema,
+      effectiveStockTables: resolved
+        .filter(entry => entry.moduleRole === 'stock_inventory')
+        .map(entry => ({ tableId: entry.table.id, moduleRole: entry.moduleRole, mapping: entry.mapping })),
       canManageSchema: allowed,
     }
   })
@@ -985,6 +990,31 @@ export const dynamicTablesPlugin = new Elysia({ prefix: '/api/dynamic-tables' })
 
   // ── Dynamic Stock & Maintenance Engine Endpoints ─────────────────────────
 
+  .post('/stock/tables', async ({ body, cookie, request, set }) => {
+    const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
+    if (!user) {
+      set.status = 401
+      return { error: 'Oturum geçersiz' }
+    }
+    if (!(await canManageSchema(user))) {
+      set.status = 403
+      return { error: 'Stok tablosu oluşturma yetkiniz yok' }
+    }
+    const name = (body as { name?: unknown } | null)?.name
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 120) {
+      set.status = 400
+      return { error: 'Geçerli bir stok tablosu adı girin.' }
+    }
+    try {
+      const { createStockInventoryTable } = await import('../db/repositories/dynamic-tables')
+      return await createStockInventoryTable(name)
+    } catch (error) {
+      console.error('[Stock] Tablo oluşturulamadı:', error)
+      set.status = 400
+      return { error: error instanceof Error ? error.message : 'Stok tablosu oluşturulamadı.' }
+    }
+  })
+
   .get('/stock/overview', async ({ query, cookie, request, set }) => {
     const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
     if (!user) {
@@ -1086,6 +1116,37 @@ export const dynamicTablesPlugin = new Elysia({ prefix: '/api/dynamic-tables' })
     } catch (err: any) {
       set.status = 400
       return { error: err?.message || 'KPI kaynakları alınamadı' }
+    }
+  })
+
+  .post('/kpi/suggest', async ({ body, cookie, request, set }) => {
+    const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
+    if (!user) {
+      set.status = 401
+      return { error: 'Oturum geçersiz' }
+    }
+    const b = body && typeof body === 'object' ? body as Record<string, unknown> : {}
+    const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : ''
+    const existingIds = Array.isArray(b.existingIds)
+      ? b.existingIds
+          .filter((id): id is string => typeof id === 'string' && id.length <= 100)
+          .slice(0, 200)
+      : []
+    const history = Array.isArray(b.history) ? b.history.slice(-8).flatMap((entry): { role: 'user' | 'assistant'; text: string }[] => {
+      if (!entry || typeof entry !== 'object') return []
+      const message = entry as Record<string, unknown>
+      if ((message.role !== 'user' && message.role !== 'assistant') || typeof message.text !== 'string') return []
+      return [{ role: message.role, text: message.text.slice(0, 600) }]
+    }) : []
+    if (prompt.length < 2 || prompt.length > 600) {
+      set.status = 400
+      return { error: 'İstek 2 ile 600 karakter arasında olmalıdır.' }
+    }
+    try {
+      return await suggestKpiPresets(prompt, existingIds, history)
+    } catch (err) {
+      set.status = 503
+      return { error: err instanceof Error ? err.message : 'Öneriler oluşturulamadı' }
     }
   })
 

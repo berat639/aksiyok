@@ -20,7 +20,7 @@ export const RECORD_STATUS_LABELS: Record<string, string> = {
   scheduled: '📅 Planlandı (Teyit Bekliyor)',
   confirmed: '✅ Gelecek (Onaylandı)',
   arrived_unconfirmed: '🚶 Teyitsiz Geldi',
-  waiting_in_clinic: '🏥 Klinikte Bekliyor',
+  waiting_in_clinic: '🏥 İşletmede Bekliyor',
   in_progress: '🔄 Devam Ediyor',
   completed: '✓ Tamamlandı',
   postponed: '⏳ Erteleme Talebi / Ertelendi',
@@ -121,7 +121,7 @@ export function getActorBadgeInfo(actorType?: string | null, actorName?: string 
     }
   }
   return {
-    label: actorName ? `🛎️ ${actorName}` : '🛎️ Klinik Kaydı',
+    label: actorName ? `🛎️ ${actorName}` : '🛎️ İşletme Kaydı',
     bg: 'var(--card-inner, #f1f5f9)',
     border: '1px solid var(--input-border, #cbd5e1)',
     color: 'var(--foreground-2)',

@@ -31,7 +31,6 @@ import {
   filterMaintenanceItems,
   filterStockItems,
   inverseMovementType,
-  stockSeverity,
   todayIsoDate,
   type MaintenanceOverviewItem,
   type MovementType,
@@ -42,10 +41,13 @@ import {
 import {
   formatCurrencyTR,
   formatDynamicDateTR,
+  type DynamicColumnDef,
   type DynamicTableDef,
   type StudioSchemaResponse,
 } from '@/app/admin/components/dynamic-tables/types'
 import ClinicalDatePicker from '@/app/admin/components/dynamic-tables/ui/ClinicalDatePicker'
+import DynamicDataGridPanel from '@/app/admin/components/dynamic-tables/DynamicDataGridPanel'
+import RowDetailDrawer from '@/app/admin/components/dynamic-tables/RowDetailDrawer'
 import ConfirmModal from '@/app/admin/components/ConfirmModal'
 import InfoTooltip from '@/app/admin/components/ui/InfoTooltip'
 import clay from './isletme-clay.module.css'
@@ -54,10 +56,15 @@ import local from './StokBakimSection.module.css'
 
 type SubTab = 'inventory' | 'maintenance' | 'history'
 
+function isStockCode(column: DynamicColumnDef) {
+  return column.config?.autoStockCode === true || column.slug === 'stok_kodu' || column.slug === 'stock_code'
+}
+
 type StockDraft = {
   rowId: string | null
   tableId: string | null
   name: string
+  stockCode: string
   category: string
   unit: string
   quantity: string
@@ -92,6 +99,7 @@ const emptyStockDraft = (): StockDraft => ({
   rowId: null,
   tableId: null,
   name: '',
+  stockCode: '',
   category: '',
   unit: 'Adet',
   quantity: '10',
@@ -118,9 +126,12 @@ export default function StokBakimSection() {
   const [overview, setOverview] = useState<StockOverviewData | null>(null)
   const [loading, setLoading] = useState(true)
   const [subTab, setSubTab] = useState<SubTab>('inventory')
+  const [selectedStockTableId, setSelectedStockTableId] = useState<string | null>(null)
+  const [focusedStockRowId, setFocusedStockRowId] = useState<string | null>(null)
+  const [linkedStockRecord, setLinkedStockRecord] = useState<{ tableId: string; rowId: string } | null>(null)
+  const [gridRefresh, setGridRefresh] = useState(0)
 
   const [alertFilter, setAlertFilter] = useState<StockAlertFilter>('all')
-  const [categoryFilter, setCategoryFilter] = useState('all')
   const [onlyDueMaint, setOnlyDueMaint] = useState(false)
   const [search, setSearch] = useState('')
   const [recordInFinance, setRecordInFinance] = useState(true)
@@ -155,16 +166,17 @@ export default function StokBakimSection() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [schemaRes, overviewRes] = await Promise.all([
-        fetch('/api/dynamic-tables/schema', { credentials: 'include' }),
-        fetch('/api/dynamic-tables/stock/overview?alertFilter=all', { credentials: 'include' }),
-      ])
+      const overviewRes = await fetch('/api/dynamic-tables/stock/overview?alertFilter=all', { credentials: 'include' })
+      const schemaRes = await fetch('/api/dynamic-tables/schema', { credentials: 'include' })
       const [schemaData, overviewData] = await Promise.all([
         schemaRes.json().catch(() => null),
         overviewRes.json().catch(() => null),
       ])
-      if (schemaRes.ok && schemaData) setSchema(schemaData)
-      if (overviewRes.ok && overviewData) setOverview(overviewData)
+      if (!schemaRes.ok || !schemaData || !overviewRes.ok || !overviewData) {
+        throw new Error(overviewData?.error || schemaData?.error || 'Stok ve bakım verileri yüklenemedi.')
+      }
+      setSchema(schemaData)
+      setOverview(overviewData)
     } catch {
       toast.error('Stok ve bakım verileri yüklenemedi.')
     } finally {
@@ -181,6 +193,55 @@ export default function StokBakimSection() {
   const maintMod = useMemo(() => overview?.moduleTables.find((m) => m.moduleRole === 'asset_maintenance') ?? null, [overview])
   const invTable = useMemo(() => schema?.tables.find((t) => t.id === invMod?.tableId) ?? null, [schema, invMod])
   const maintTable = useMemo(() => schema?.tables.find((t) => t.id === maintMod?.tableId) ?? null, [schema, maintMod])
+  const draftStockTable = schema?.tables.find((table) => table.id === stockDraft.tableId) ?? invTable
+  const draftStockModule = overview?.moduleTables.find((module) => module.tableId === draftStockTable?.id) ?? invMod
+  const inventoryTables = useMemo(
+    () => schema?.tables.filter((table) => overview?.inventoryTableIds.includes(table.id)) ?? [],
+    [schema, overview],
+  )
+  const systemStockRelationIds = useMemo(() => {
+    const modules = [
+      ...(schema?.moduleConfigs ?? []),
+      ...(overview?.moduleTables ?? []),
+    ].filter((module) => module.moduleRole === 'stock_movement' || module.moduleRole === 'finance_expense')
+    return new Set((schema?.relations ?? [])
+      .filter((relation) => modules.some((module) =>
+        module.tableId === relation.sourceTableId && module.mapping.itemRelationColumnId === relation.sourceColumnId,
+      ))
+      .map((relation) => relation.inverseColumnId)
+      .filter((id): id is string => Boolean(id)))
+  }, [schema, overview])
+  const visibleInventoryTables = useMemo(() => inventoryTables.map((table) => {
+    const mapping = overview?.moduleTables.find((module) => module.tableId === table.id && module.moduleRole === 'stock_inventory')?.mapping
+    const stockCode = table.columns.find(isStockCode)
+    const columns = table.columns.filter((column) =>
+      (column.id !== mapping?.categoryColumnId && column.id !== mapping?.minThresholdColumnId && !systemStockRelationIds.has(column.id)) || column.isRequired || column.isPrimaryTitle,
+    )
+    if (stockCode && columns.includes(stockCode) && columns.indexOf(stockCode) > columns.findIndex((column) => column.isPrimaryTitle)) {
+      columns.splice(columns.indexOf(stockCode), 1)
+      const primaryIndex = columns.findIndex((column) => column.isPrimaryTitle)
+      columns.splice(primaryIndex + 1, 0, stockCode)
+    }
+    return {
+      ...table,
+      columns,
+    }
+  }), [inventoryTables, overview, systemStockRelationIds])
+  const requiredDraftCategory = draftStockTable?.columns.find(
+    (column) => column.id === draftStockModule?.mapping.categoryColumnId && (column.isRequired || column.isPrimaryTitle),
+  )
+  const requiredDraftThreshold = draftStockTable?.columns.find(
+    (column) => column.id === draftStockModule?.mapping.minThresholdColumnId && (column.isRequired || column.isPrimaryTitle),
+  )
+
+  useEffect(() => {
+    setSelectedStockTableId((current) => inventoryTables.some((table) => table.id === current) ? current : inventoryTables[0]?.id ?? null)
+  }, [inventoryTables])
+
+  const refreshGridAndOverview = useCallback(() => {
+    setGridRefresh((value) => value + 1)
+    void loadAll()
+  }, [loadAll])
 
   const unboundTables = useMemo<DynamicTableDef[]>(() => {
     if (!schema || !overview) return []
@@ -189,23 +250,27 @@ export default function StokBakimSection() {
   }, [schema, overview])
 
   const categoryOptions = useMemo(() => {
-    const fromSchema = invMod?.mapping.categoryColumnId
-      ? invTable?.columns.find((c) => c.id === invMod.mapping.categoryColumnId)?.config?.options?.map((o) => o.label) ?? []
+    const fromSchema = draftStockModule?.mapping.categoryColumnId
+      ? draftStockTable?.columns.find((c) => c.id === draftStockModule.mapping.categoryColumnId)?.config?.options?.map((o) => o.label) ?? []
       : []
     const fromItems = extractStockCategories(overview?.inventoryItems ?? [])
     return Array.from(new Set([...fromSchema, ...fromItems])).filter(Boolean)
-  }, [invMod, invTable, overview])
+  }, [draftStockModule, draftStockTable, overview])
 
   const unitOptions = useMemo(() => {
-    const fromSchema = invMod?.mapping.unitColumnId
-      ? invTable?.columns.find((c) => c.id === invMod.mapping.unitColumnId)?.config?.options?.map((o) => o.label) ?? []
+    const fromSchema = draftStockModule?.mapping.unitColumnId
+      ? draftStockTable?.columns.find((c) => c.id === draftStockModule.mapping.unitColumnId)?.config?.options?.map((o) => o.label) ?? []
       : []
     return Array.from(new Set([...fromSchema, ...UNIVERSAL_UNITS]))
-  }, [invMod, invTable])
+  }, [draftStockModule, draftStockTable])
 
   const visibleStock = useMemo(
-    () => filterStockItems(overview?.inventoryItems ?? [], { alert: alertFilter, category: categoryFilter, query: search }),
-    [overview, alertFilter, categoryFilter, search],
+    () => filterStockItems(overview?.inventoryItems ?? [], { alert: alertFilter, category: 'all', query: '' }),
+    [overview, alertFilter],
+  )
+  const stockRowFilter = useMemo(
+    () => alertFilter === 'all' ? undefined : new Set(visibleStock.map((item) => item.rowId)),
+    [alertFilter, visibleStock],
   )
 
   const visibleMaint = useMemo(
@@ -295,25 +360,7 @@ export default function StokBakimSection() {
   /* ───────────── Stok Kalemi Ekle / Düzenle / Hareket ───────────── */
 
   const openNewStock = () => {
-    setStockDraft({ ...emptyStockDraft(), category: categoryOptions[0] || '' })
-    setStockFormOpen(true)
-    setActiveMoveRowId(null)
-  }
-
-  const openEditStock = (item: StockOverviewItem) => {
-    setStockDraft({
-      rowId: item.rowId,
-      tableId: item.tableId,
-      name: item.name,
-      category: item.categoryLabel,
-      unit: item.unitLabel || 'Adet',
-      quantity: String(item.quantity),
-      minThreshold: String(item.minThreshold),
-      unitCost: item.unitCost > 0 ? String(item.unitCost) : '',
-      hasExpiry: Boolean(item.expiryDate),
-      expiryDate: item.expiryDate,
-      notes: item.notes ?? '',
-    })
+    setStockDraft({ ...emptyStockDraft(), tableId: selectedStockTableId || invTable?.id || null })
     setStockFormOpen(true)
     setActiveMoveRowId(null)
   }
@@ -331,6 +378,16 @@ export default function StokBakimSection() {
       toast.error('Stok tablosu bulunamadı.')
       return
     }
+    const codeColumn = targetTable.columns.find(isStockCode)
+    const mappedIds = new Set([
+      targetTable.columns.find((column) => column.isPrimaryTitle)?.id,
+      codeColumn?.id,
+      ...Object.values(targetMod.mapping),
+    ])
+    if (!stockDraft.rowId && targetTable.columns.some((column) => column.isRequired && !mappedIds.has(column.id))) {
+      toast.error('Zorunlu özel alanları doldurmak için tablodan kayıt ekleyin.')
+      return
+    }
 
     const qty = Math.max(0, Math.floor(Number(stockDraft.quantity) || 0))
     const minTh = Math.max(0, Math.floor(Number(stockDraft.minThreshold) || 0))
@@ -345,6 +402,11 @@ export default function StokBakimSection() {
       expiryDate: stockDraft.hasExpiry ? stockDraft.expiryDate : null,
       notes: stockDraft.notes,
     })
+    if (codeColumn && stockDraft.stockCode.trim()) values[codeColumn.id] = stockDraft.stockCode.trim()
+    const thresholdColumn = targetTable.columns.find((column) => column.id === targetMod.mapping.minThresholdColumnId)
+    if (stockDraft.rowId && thresholdColumn && !thresholdColumn.isRequired && !thresholdColumn.isPrimaryTitle) {
+      delete values[thresholdColumn.id]
+    }
 
     setSavingStock(true)
     try {
@@ -382,7 +444,7 @@ export default function StokBakimSection() {
       toast.success(stockDraft.rowId ? `"${clean}" güncellendi.` : `"${clean}" stoğa eklendi.`)
       setStockFormOpen(false)
       setStockDraft(emptyStockDraft())
-      await loadAll()
+      refreshGridAndOverview()
     } catch {
       toast.error('Kayıt sırasında hata oluştu.')
     } finally {
@@ -433,7 +495,7 @@ export default function StokBakimSection() {
       setLastAction({ rowId: item.rowId, name: item.name, unitLabel: item.unitLabel, movementType, quantity: qty, unitCost })
       setActiveMoveRowId(null)
       toast.success(`${item.name} güncel stok: ${data.nextQuantity} ${item.unitLabel}`)
-      await loadAll()
+      refreshGridAndOverview()
     } catch {
       toast.error('Stok hareketi kaydedilemedi.')
     } finally {
@@ -465,7 +527,7 @@ export default function StokBakimSection() {
       }
       toast.success(`${lastAction.name} için son hareket geri alındı.`)
       setLastAction(null)
-      await loadAll()
+      refreshGridAndOverview()
     } catch {
       toast.error('Geri alma başarısız oldu.')
     } finally {
@@ -628,7 +690,7 @@ export default function StokBakimSection() {
         return
       }
       toast.success(`"${target.name}" kaldırıldı.`)
-      await loadAll()
+      refreshGridAndOverview()
     } catch {
       toast.error('Kaldırma işlemi başarısız oldu.')
     } finally {
@@ -659,6 +721,140 @@ export default function StokBakimSection() {
 
   const hasStockTables = Boolean(overview?.hasStockTables)
   const sktAlertTotal = alerts.sktExpiredCount + alerts.sktSoonCount
+
+  const openLinkedStockRecord = (tableId: string, rowId: string) => {
+    if (!schema?.tables.some((table) => table.id === tableId)) {
+      toast.error('Bağlı kaydın tablosu bulunamadı.')
+      return
+    }
+    setLinkedStockRecord({ tableId, rowId })
+  }
+
+  const stockGrid = schema && (inventoryTables.length > 0 || canManageSchema) && (
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 500 }}>
+      <DynamicDataGridPanel
+        tables={visibleInventoryTables}
+        allTables={schema.tables}
+        relations={schema.relations}
+        appointmentConfigs={schema.appointmentConfigs}
+        moduleConfigs={schema.moduleConfigs}
+        defaultNewTableModuleRole="stock_inventory"
+        simpleTableView
+        allowCreateTable={inventoryTables.length === 0}
+        allowCreateRelatedTable={false}
+        allowDeleteRow={false}
+        lockedColumnIds={overview?.moduleTables.filter((module) => module.moduleRole === 'stock_inventory')
+          .map((module) => module.mapping.quantityColumnId).filter((id): id is string => Boolean(id))}
+        lockedColumnLabel="Stok miktarı alanı (silinemez)"
+        rowIdFilter={stockRowFilter}
+        renderRowActions={(row) => {
+          const item = overview?.inventoryItems.find((stockItem) => stockItem.rowId === row.id)
+          if (!item) return null
+          const moveOpen = activeMoveRowId === item.rowId
+          return (
+            <>
+              {item.unitCost > 0 && <span className={clay.muted}>Toplam: {formatCurrencyTR(item.quantity * item.unitCost)}</span>}
+              {item.isLowStock && <span className={clay.pillDanger}>Kritik</span>}
+              {item.isExpired && <span className={clay.pillDanger}>SKT Geçmiş</span>}
+              {!item.isExpired && item.isExpiringSoon && <span className={clay.pillWatch}>SKT {item.daysUntilExpiry}g</span>}
+              <button
+                type="button"
+                className={moveOpen ? clay.ctlBtnOn : clay.ctlBtnSm}
+                aria-expanded={moveOpen}
+                onClick={() => openMovement(item)}
+              >
+                {moveOpen ? 'Kapat' : 'Giriş / Çıkış'}
+              </button>
+              {canManageSchema && (
+                <button
+                  type="button"
+                  className={clay.iconToolBtnDanger}
+                  title="Arşivle"
+                  aria-label={`${item.name} kaldır`}
+                  onClick={() => setConfirmArchive({ rowId: item.rowId, name: item.name, kind: 'stock' })}
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </>
+          )
+        }}
+        renderRowExtra={(row, columnCount) => {
+          const item = overview?.inventoryItems.find((stockItem) => stockItem.rowId === row.id)
+          if (!item || activeMoveRowId !== item.rowId) return null
+          const busy = busyRowId === item.rowId
+          const relationColumns = visibleInventoryTables.find((table) => table.id === item.tableId)?.columns
+            .filter((column) => column.fieldType === 'relation' && (row.relations?.[column.id]?.length ?? 0) > 0) ?? []
+          return (
+            <tr>
+              <td colSpan={columnCount} className={`${clay.drawerWell} ${local.movementCell}`}>
+                <div className={local.drawerControls}>
+                  <div className={local.movementFields}>
+                    <input type="number" min="1" aria-label="İşlem adedi" className={clay.wellInput}
+                      style={{ width: 72, minHeight: 32, padding: '4px 8px' }}
+                      value={moveQty} onChange={(event) => setMoveQty(event.target.value)} />
+                    <input type="number" min="0" step="0.01" aria-label="Birim maliyet" placeholder="Birim ₺"
+                      className={clay.wellInput} style={{ width: 96, minHeight: 32, padding: '4px 8px' }}
+                      value={moveCost} onChange={(event) => setMoveCost(event.target.value)} />
+                    <input type="text" aria-label="Hareket notu" placeholder="Not (isteğe bağlı)"
+                      className={`${clay.wellInput} ${local.movementNote}`} style={{ minHeight: 32, padding: '4px 10px' }}
+                      value={moveNote} onChange={(event) => setMoveNote(event.target.value)} />
+                  </div>
+                  <div className={local.movementActions}>
+                    <button type="button" disabled={busy} className={clay.mintBtn} onClick={() => void runMovement(item, 'giris')}>
+                      <Plus size={12} /><span>Alım / Giriş</span>
+                    </button>
+                    <button type="button" disabled={busy} className={clay.ctlBtnSm} onClick={() => void runMovement(item, 'cikis')}>
+                      <Minus size={12} /><span>Kullanım</span>
+                    </button>
+                    <button type="button" disabled={busy} className={clay.ctlBtnSm} onClick={() => void runMovement(item, 'iade')}>
+                      <RotateCcw size={11} /><span>İade</span>
+                    </button>
+                    <button type="button" disabled={busy} className={clay.ctlBtnSm} onClick={() => void runMovement(item, 'fire')}>
+                      <span>Fire / Zayi</span>
+                    </button>
+                    <button type="button" disabled={busy} className={clay.dangerBtn} onClick={() => void runMovement(item, 'imha')}>
+                      <span>İmha</span>
+                    </button>
+                  </div>
+                  <div className={local.linkedRecords}>
+                    <strong>Bağlı kayıtlar:</strong>
+                    {relationColumns.length === 0 ? <span className={clay.muted}>Bağlı kayıt bulunmuyor.</span> : relationColumns.map((column) => (
+                      <div key={column.id} className={local.linkedRecords}>
+                        <span className={clay.muted}>{column.name}:</span>
+                        {row.relations?.[column.id]?.map((linked) => (
+                          <button key={linked.id} type="button" className={clay.ctlBtnSm}
+                            onClick={() => openLinkedStockRecord(linked.tableId, linked.id)}>
+                            {linked.displayTitle}
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </td>
+            </tr>
+          )
+        }}
+        selectedTableId={selectedStockTableId}
+        canManageSchema={canManageSchema}
+        refreshToken={gridRefresh}
+        focusedDetailRowId={focusedStockRowId}
+        onChangeFocusedDetailRowId={setFocusedStockRowId}
+        onSelectTable={(id) => { setSelectedStockTableId(id); setFocusedStockRowId(null); setActiveMoveRowId(null) }}
+        onTableCreated={(id) => { setSelectedStockTableId(id); refreshGridAndOverview() }}
+        onDataMutated={refreshGridAndOverview}
+        onNavigateToRow={(tableId, rowId) => {
+          if (inventoryTables.some((table) => table.id === tableId)) {
+            setSelectedStockTableId(tableId)
+            setFocusedStockRowId(rowId)
+          } else {
+            openLinkedStockRecord(tableId, rowId)
+          }
+        }}
+      />
+    </div>
+  )
 
   return (
     <div className={clay.scope}>
@@ -1037,32 +1233,12 @@ export default function StokBakimSection() {
                   </span>
                   <div className={clay.cardTitleRow}>
                     <h4 className={clay.cardTitle}>Stok ve Envanter</h4>
-                    <span className={clay.wellPill}>{visibleStock.length} kalem</span>
                   </div>
                 </div>
 
-                <div className={clay.fieldBox} style={{ minHeight: 36, minWidth: 210, flex: '0 1 250px' }}>
-                  <Search size={13} color="var(--pc-muted)" />
-                  <input
-                    className={clay.fieldInput}
-                    style={{ height: 32 }}
-                    aria-label="Stok kalemi ara"
-                    placeholder="Kalem veya kategori ara…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      className={clay.iconToolBtn}
-                      style={{ width: 22, height: 22 }}
-                      aria-label="Aramayı temizle"
-                      onClick={() => setSearch('')}
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
+                <InfoTooltip title="Stok tablosunu özelleştirme">
+                  Yeni tablolar varsayılan stok alanlarıyla oluşturulur. Sütun ekleyebilir, düzenleyebilir veya silebilirsiniz. Stok miktarı alanının adı değiştirilebilir.
+                </InfoTooltip>
               </div>
 
               <div className={clay.topBar}>
@@ -1082,22 +1258,6 @@ export default function StokBakimSection() {
                       <span>{label}</span>
                     </button>
                   ))}
-                  {categoryOptions.length > 1 && (
-                    <select
-                      aria-label="Kategori filtresi"
-                      className={clay.wellSelect}
-                      style={{ width: 'auto', minWidth: 130, minHeight: 30, padding: '4px 10px', fontSize: 11.5 }}
-                      value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
-                    >
-                      <option value="all">Tüm kategoriler</option>
-                      {categoryOptions.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  )}
                 </div>
               </div>
 
@@ -1117,6 +1277,20 @@ export default function StokBakimSection() {
                     </button>
                   </div>
 
+                  {!stockDraft.rowId && inventoryTables.length > 1 && (
+                    <label className={clay.field}>
+                      <span>Stok tablosu</span>
+                      <select
+                        aria-label="Stok tablosu"
+                        className={clay.wellSelect}
+                        value={stockDraft.tableId || ''}
+                        onChange={(event) => setStockDraft({ ...stockDraft, tableId: event.target.value })}
+                      >
+                        {inventoryTables.map((table) => <option key={table.id} value={table.id}>{table.name}</option>)}
+                      </select>
+                    </label>
+                  )}
+
                   <div className={local.stockFormGrid}>
                     <input
                       aria-label="Kalem adı"
@@ -1126,27 +1300,35 @@ export default function StokBakimSection() {
                       value={stockDraft.name}
                       onChange={(e) => setStockDraft({ ...stockDraft, name: e.target.value })}
                     />
-                    <input
+                    {draftStockTable?.columns.some(isStockCode) && <input
+                      aria-label="Stok kodu"
+                      className={clay.wellInput}
+                      placeholder="Stok kodu (otomatik oluşturulur)"
+                      value={stockDraft.stockCode}
+                      onChange={(e) => setStockDraft({ ...stockDraft, stockCode: e.target.value })}
+                    />}
+                    {requiredDraftCategory && <input
                       aria-label="Kategori"
                       list="stok-kategori-onerileri"
                       className={clay.wellInput}
-                      placeholder="Kategori (isteğe bağlı)"
+                      placeholder={`${requiredDraftCategory.name} (zorunlu)`}
+                      required
                       value={stockDraft.category}
                       onChange={(e) => setStockDraft({ ...stockDraft, category: e.target.value })}
-                    />
-                    <datalist id="stok-kategori-onerileri">
+                    />}
+                    {requiredDraftCategory && <datalist id="stok-kategori-onerileri">
                       {categoryOptions.map((c) => (
                         <option key={c} value={c} />
                       ))}
-                    </datalist>
-                    <input
+                    </datalist>}
+                    {draftStockModule?.mapping.unitColumnId && <input
                       aria-label="Birim"
                       list="stok-birim-onerileri"
                       className={clay.wellInput}
                       placeholder="Birim"
                       value={stockDraft.unit}
                       onChange={(e) => setStockDraft({ ...stockDraft, unit: e.target.value })}
-                    />
+                    />}
                     <datalist id="stok-birim-onerileri">
                       {unitOptions.map((u) => (
                         <option key={u} value={u} />
@@ -1165,17 +1347,18 @@ export default function StokBakimSection() {
                         onChange={(e) => setStockDraft({ ...stockDraft, quantity: e.target.value })}
                       />
                     </label>
-                    <label className={clay.field}>
+                    {requiredDraftThreshold && <label className={clay.field}>
                       <span className={clay.fieldLabel}>Kritik eşik</span>
                       <input
                         type="number"
                         min="0"
+                        required
                         className={clay.wellInput}
                         value={stockDraft.minThreshold}
                         onChange={(e) => setStockDraft({ ...stockDraft, minThreshold: e.target.value })}
                       />
-                    </label>
-                    <label className={clay.field}>
+                    </label>}
+                    {draftStockModule?.mapping.unitCostColumnId && <label className={clay.field}>
                       <span className={clay.fieldLabel}>Birim maliyet (₺)</span>
                       <input
                         type="number"
@@ -1186,8 +1369,8 @@ export default function StokBakimSection() {
                         value={stockDraft.unitCost}
                         onChange={(e) => setStockDraft({ ...stockDraft, unitCost: e.target.value })}
                       />
-                    </label>
-                    <label className={clay.field}>
+                    </label>}
+                    {draftStockModule?.mapping.notesColumnId && <label className={clay.field}>
                       <span className={clay.fieldLabel}>Tedarikçi / Not</span>
                       <input
                         type="text"
@@ -1196,11 +1379,11 @@ export default function StokBakimSection() {
                         value={stockDraft.notes}
                         onChange={(e) => setStockDraft({ ...stockDraft, notes: e.target.value })}
                       />
-                    </label>
+                    </label>}
                   </div>
 
                   <div className={clay.topBar}>
-                    <div className={clay.row}>
+                    {draftStockModule?.mapping.expiryDateColumnId && <div className={clay.row}>
                       <label className={clay.row} style={{ gap: 7, cursor: 'pointer' }}>
                         <button
                           type="button"
@@ -1220,7 +1403,7 @@ export default function StokBakimSection() {
                           placeholder="SKT seçin"
                         />
                       )}
-                    </div>
+                    </div>}
 
                     <div className={clay.row} style={{ gap: 6 }}>
                       <button
@@ -1239,221 +1422,7 @@ export default function StokBakimSection() {
                 </form>
               )}
 
-              {visibleStock.length === 0 ? (
-                <div className={clay.emptyHero}>
-                  <span className={`${clay.iconChipSm} ${clay.chipBrand}`} aria-hidden="true">
-                    <Package size={16} color="#ffffff" />
-                  </span>
-                  <span>
-                    {alerts.totalStockItems === 0
-                      ? 'Henüz stok kalemi yok. “Yeni Kalem” ile ilk kaydınızı ekleyin.'
-                      : 'Bu filtreyle eşleşen stok kalemi yok.'}
-                  </span>
-                </div>
-              ) : (
-                <div className={clay.tableShell}>
-                  <table className={clay.table}>
-                    <thead>
-                      <tr>
-                        <th>Kalem &amp; Kategori</th>
-                        <th>Mevcut Stok</th>
-                        <th>Birim / Toplam</th>
-                        <th>Durum / SKT</th>
-                        <th className={clay.stickyCol}>İşlemler</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleStock.map((item) => {
-                        const sev = stockSeverity(item)
-                        const moveOpen = activeMoveRowId === item.rowId
-                        const busy = busyRowId === item.rowId
-                        const totalValue = item.quantity * item.unitCost
-                        return (
-                          <Fragment key={item.rowId}>
-                            <tr className={moveOpen ? clay.rowOpen : undefined}>
-                              <td>
-                                <div className={clay.row} style={{ gap: 6 }}>
-                                  <strong style={{ fontWeight: 800, color: 'var(--foreground)' }}>
-                                    {item.name}
-                                  </strong>
-                                  <span className={clay.wellPill}>{item.categoryLabel}</span>
-                                </div>
-                                {item.notes && (
-                                  <div className={clay.muted} style={{ marginTop: 3 }}>
-                                    {item.notes}
-                                  </div>
-                                )}
-                              </td>
-                              <td style={{ whiteSpace: 'nowrap' }}>
-                                <strong style={{ color: 'var(--foreground)' }}>
-                                  {item.quantity} {item.unitLabel}
-                                </strong>
-                                <div className={clay.muted}>Eşik: ≤{item.minThreshold}</div>
-                              </td>
-                              <td style={{ whiteSpace: 'nowrap' }}>
-                                {item.unitCost > 0 ? (
-                                  <>
-                                    <div style={{ fontWeight: 700 }}>{formatCurrencyTR(item.unitCost)}</div>
-                                    <div className={clay.muted}>Top. {formatCurrencyTR(totalValue)}</div>
-                                  </>
-                                ) : (
-                                  <span className={clay.muted}>—</span>
-                                )}
-                              </td>
-                              <td>
-                                <div className={clay.row} style={{ gap: 5 }}>
-                                  {sev === 'expired' && (
-                                    <span className={clay.pillDanger}>
-                                      <AlertTriangle size={11} />
-                                      SKT Geçmiş
-                                    </span>
-                                  )}
-                                  {item.isLowStock && (
-                                    <span className={clay.pillDanger}>Kritik (≤{item.minThreshold})</span>
-                                  )}
-                                  {!item.isExpired && item.isExpiringSoon && (
-                                    <span className={clay.pillWatch}>SKT {item.daysUntilExpiry}g</span>
-                                  )}
-                                  {sev !== 'expired' && !item.isLowStock && !item.isExpiringSoon && (
-                                    <span className={clay.pillGood}>Normal</span>
-                                  )}
-                                </div>
-                                {item.expiryDate && (
-                                  <div className={clay.muted} style={{ marginTop: 3 }}>
-                                    SKT: {formatDynamicDateTR(item.expiryDate)}
-                                  </div>
-                                )}
-                              </td>
-                              <td className={clay.stickyCol}>
-                                <div
-                                  className={clay.row}
-                                  style={{ justifyContent: 'flex-end', gap: 5, flexWrap: 'nowrap' }}
-                                >
-                                  <button
-                                    type="button"
-                                    className={moveOpen ? clay.ctlBtnOn : clay.ctlBtnSm}
-                                    aria-expanded={moveOpen}
-                                    onClick={() => openMovement(item)}
-                                  >
-                                    {moveOpen ? 'Kapat' : 'Giriş / Çıkış'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={clay.iconToolBtn}
-                                    title="Düzenle"
-                                    aria-label={`${item.name} düzenle`}
-                                    onClick={() => openEditStock(item)}
-                                  >
-                                    <Pencil size={13} />
-                                  </button>
-                                  {canManageSchema && (
-                                    <button
-                                      type="button"
-                                      className={clay.iconToolBtnDanger}
-                                      title="Kaldır"
-                                      aria-label={`${item.name} kaldır`}
-                                      onClick={() =>
-                                        setConfirmArchive({ rowId: item.rowId, name: item.name, kind: 'stock' })
-                                      }
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-
-                            {moveOpen && (
-                              <tr>
-                                <td colSpan={5} className={clay.drawerWell}>
-                                  <div className={local.drawerControls}>
-                                    <div className={clay.row} style={{ gap: 6, flex: '1 1 320px' }}>
-                                      <input
-                                        type="number"
-                                        min="1"
-                                        aria-label="İşlem adedi"
-                                        className={clay.wellInput}
-                                        style={{ width: 72, minHeight: 32, padding: '4px 8px' }}
-                                        value={moveQty}
-                                        onChange={(e) => setMoveQty(e.target.value)}
-                                      />
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        aria-label="Birim maliyet"
-                                        placeholder="Birim ₺"
-                                        className={clay.wellInput}
-                                        style={{ width: 96, minHeight: 32, padding: '4px 8px' }}
-                                        value={moveCost}
-                                        onChange={(e) => setMoveCost(e.target.value)}
-                                      />
-                                      <input
-                                        type="text"
-                                        aria-label="Hareket notu"
-                                        placeholder="Not (isteğe bağlı)"
-                                        className={clay.wellInput}
-                                        style={{ flex: 1, minWidth: 140, minHeight: 32, padding: '4px 10px' }}
-                                        value={moveNote}
-                                        onChange={(e) => setMoveNote(e.target.value)}
-                                      />
-                                    </div>
-                                    <div className={clay.row} style={{ gap: 6 }}>
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        className={clay.mintBtn}
-                                        onClick={() => void runMovement(item, 'giris')}
-                                      >
-                                        <Plus size={12} />
-                                        <span>Alım / Giriş</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        className={clay.ctlBtnSm}
-                                        onClick={() => void runMovement(item, 'cikis')}
-                                      >
-                                        <Minus size={12} />
-                                        <span>Kullanım</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        className={clay.ctlBtnSm}
-                                        onClick={() => void runMovement(item, 'iade')}
-                                      >
-                                        <RotateCcw size={11} />
-                                        <span>İade</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        className={clay.ctlBtnSm}
-                                        onClick={() => void runMovement(item, 'fire')}
-                                      >
-                                        <span>Fire / Zayi</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        className={clay.dangerBtn}
-                                        onClick={() => void runMovement(item, 'imha')}
-                                      >
-                                        <span>İmha</span>
-                                      </button>
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                          </Fragment>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              {stockGrid}
             </section>
           )}
 
@@ -1901,6 +1870,22 @@ export default function StokBakimSection() {
             </section>
           )}
         </>
+      )}
+
+      {!hasStockTables && stockGrid}
+
+      {linkedStockRecord && schema && (
+        <RowDetailDrawer
+          rowId={linkedStockRecord.rowId}
+          table={visibleInventoryTables.find((table) => table.id === linkedStockRecord.tableId)
+            ?? schema.tables.find((table) => table.id === linkedStockRecord.tableId) ?? null}
+          allTables={schema.tables}
+          hasAppointmentLink={schema.appointmentConfigs.some((config) => config.tableId === linkedStockRecord.tableId && config.enabled)}
+          readOnly
+          onClose={() => setLinkedStockRecord(null)}
+          onRowMutated={refreshGridAndOverview}
+          onNavigateToRow={openLinkedStockRecord}
+        />
       )}
 
       <ConfirmModal

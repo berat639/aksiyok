@@ -56,6 +56,11 @@ describe('voice-settings validation & prompt registry', () => {
     const rule1 = buildOffTopicPromptRule(1, 'Görüşmemizi sonlandırıyorum, iyi günler.')
     expect(rule1).toContain('SINIR: 1 KEZ')
     expect(rule1).toContain('Görüşmemizi sonlandırıyorum, iyi günler.')
+
+    const dentalRule = buildOffTopicPromptRule(2, DEFAULT_OFF_TOPIC_CLOSE_MESSAGE, true)
+    expect(dentalRule).toContain('işletme veya randevu')
+    expect(dentalRule).toContain('işletmemiz')
+    expect(dentalRule).not.toContain('klinik')
   })
 
   test('renders prompt template variables and includes all Faz 6 prompt keys', () => {

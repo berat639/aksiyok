@@ -168,7 +168,7 @@ export default function VipAssistantTab() {
             <span>🌟</span> Özel Kişisel Asistan (VIP Hatlar)
           </h2>
           <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'var(--foreground-2, #94a3b8)' }}>
-            Bu listedeki numaralar aradığında klinik randevu akışı devre dışı kalır. &quot;Pine Asistan&quot; olarak Berat Bey&apos;in kişisel asistanı karşılar ve Google Grounding ile canlı arama yapar.
+            Bu listedeki numaralar aradığında işletme randevu akışı devre dışı kalır. &quot;Pine Asistan&quot; olarak Berat Bey&apos;in kişisel asistanı karşılar ve Google Grounding ile canlı arama yapar.
           </p>
         </div>
 
@@ -538,7 +538,7 @@ export default function VipAssistantTab() {
                   </label>
                   <textarea
                     rows={3}
-                    placeholder="Boş bırakılırsa varsayılan neşeli, kahkaha atabilen, klinikten bağımsız Berat Bey asistanı promptu kullanılır."
+                    placeholder="Boş bırakılırsa varsayılan neşeli, kahkaha atabilen, işletmeden bağımsız Berat Bey asistanı promptu kullanılır."
                     value={customPrompt}
                     onChange={(e) => setCustomPrompt(e.target.value)}
                     style={{

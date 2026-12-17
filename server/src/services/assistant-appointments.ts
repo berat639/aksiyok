@@ -294,8 +294,7 @@ export async function validateAppointmentWorkingHoursAndLeave(params: {
       const clinicDayIndex = (calendarDate.getUTCDay() + 6) % 7
       if (Array.isArray(workingHours.workingDays) && workingHours.workingDays.length > 0 && !workingHours.workingDays.includes(clinicDayIndex)) {
         const openDaysLabel = workingHours.workingDays.map(d => DAY_NAMES_TR[d] || '').filter(Boolean).join(', ')
-        const orgLabel = currentBusinessTemplate() === 'dental_clinic' ? 'Kliniğimiz' : 'İşletmemiz'
-        throw new Error(`${orgLabel} ${DAY_NAMES_TR[clinicDayIndex]} günleri kapalıdır (Açık günler: ${openDaysLabel}). Lütfen başka bir gün seçin.`)
+        throw new Error(`İşletmemiz ${DAY_NAMES_TR[clinicDayIndex]} günleri kapalıdır (Açık günler: ${openDaysLabel}). Lütfen başka bir gün seçin.`)
       }
     }
 
@@ -310,8 +309,7 @@ export async function validateAppointmentWorkingHoursAndLeave(params: {
       : (reqMin >= startMin && reqMin < endMin)
 
     if (!withinHours) {
-      const orgGenitive = currentBusinessTemplate() === 'dental_clinic' ? 'kliniğimizin' : 'işletmemizin'
-      throw new Error(`Seçilen saat (${time}) ${orgGenitive} çalışma saatleri (${workingHours.startTime} - ${workingHours.endTime}) dışındadır. Lütfen mesai saatleri içinde bir saat seçin.`)
+      throw new Error(`Seçilen saat (${time}) işletmemizin çalışma saatleri (${workingHours.startTime} - ${workingHours.endTime}) dışındadır. Lütfen mesai saatleri içinde bir saat seçin.`)
     }
   }
 

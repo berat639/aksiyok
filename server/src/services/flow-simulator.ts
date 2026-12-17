@@ -1,6 +1,6 @@
 import { Type } from '@google/genai'
-import { evaluateConditionNode, renderFlowTemplate, type FlowEdge, type FlowNode, flowToPromptText } from '../db/repositories/flows'
-import { getGreeting } from '../db/repositories/settings'
+import { evaluateConditionNode, flowEndMessage, lookupFollowup, renderFlowTemplate, resetStockRepeatFields, stockQuestionMessage, type FlowEdge, type FlowNode, flowToPromptText } from '../db/repositories/flows'
+import { getGreeting, getSetting } from '../db/repositories/settings'
 import { retrieveTopK, buildRagPrompt } from '../rag'
 import { getGeminiClient } from './gemini-client'
 import { recordAiTokenUsage } from '../db/repositories/ai-usage'
@@ -11,6 +11,8 @@ import { resolveClinicGeminiKey } from './gemini-client'
 import { DEFAULT_LIVE_MODEL, isLiveModel } from './live-model-profile'
 import { getAiModel } from '../db/repositories/settings'
 import { wrapWithTurkishLanguageLock } from './turn-detector'
+import { businessProfileContext } from './business-profile'
+import { searchKnowledge } from './knowledge'
 
 /**
  * GÜVENLİK SINIRI: Bu modül yalnızca bellekteki TASLAK akış üzerinde çalışır.
@@ -175,6 +177,11 @@ const DEFAULT_SIMULATOR_VOICE_FLOW_RULES =
 
 const SIM_WHATSAPP_SKIP_KEYS = new Set(['prompt.scope', 'prompt.service_flow', 'prompt.general_rules'])
 
+async function simulatorBusinessContext(clinicId: string | undefined, direction: string): Promise<string> {
+  const includeMap = direction !== 'whatsapp' || (await getSetting('ai.whatsapp.allow_location_sharing', clinicId)) !== 'false'
+  return businessProfileContext(clinicId, includeMap)
+}
+
 /** Kliniğin (yoksa platformun) sistem talimatlarını sırayla birleştirir. Salt okunur. */
 async function buildClinicInstructions(clinicId: string | undefined, direction: string, greeting: string): Promise<string> {
   const parts: string[] = []
@@ -262,13 +269,19 @@ async function buildVoiceConfig(req: FlowSimulationRequest, clinicId: string | u
   const offTopicRule = voiceSettings
     ? (await import('./voice-settings')).buildOffTopicPromptRule(voiceSettings.offTopicMaxStrikes, voiceSettings.offTopicCloseMessage)
     : ''
+  let profileContext = ''
+  try {
+    profileContext = await simulatorBusinessContext(clinicId, direction)
+  } catch (error) {
+    console.error('[FlowSimulator] İşletme bilgileri okunamadı:', error)
+  }
   const systemPrompt = wrapWithTurkishLanguageLock(`BUGÜNÜN TARİHİ: ${getTodayIso()}. Bu bir SİMÜLASYONDUR; hiçbir kayıt gerçekten oluşturulmaz.
 
 ${instructions}
 
 ${flowPrompt}
 
-${voiceFlowRules}${offTopicRule ? `\n\n${offTopicRule}` : ''}${ragContext}`)
+${voiceFlowRules}${offTopicRule ? `\n\n${offTopicRule}` : ''}${ragContext}${profileContext ? `\n\n${profileContext}` : ''}`)
   return {
     available: true,
     apiKey,
@@ -295,10 +308,12 @@ export async function runFlowSimulationStep(req: FlowSimulationRequest): Promise
     let titles: string[] = []
     let text = ''
     try {
-      const docs = query ? await retrieveTopK(query, 3, req.direction || 'inbound') : []
-      titles = docs.map(d => d.title)
-      text = docs.length > 0 ? await buildRagPrompt(docs) : ''
-    } catch { /* bilgi bankası isteğe bağlı */ }
+      const docs = query ? await searchKnowledge(query, { limit: 3, direction: req.direction || 'inbound' }) : []
+      titles = docs.map(d => d.documentName)
+      text = docs.map(d => `${d.documentName}:\n${d.chunkText}`).join('\n\n')
+    } catch (error) {
+      console.error('[FlowSimulator] Bilgi bankası okunamadı:', error)
+    }
     return { ...emptyState(req), usedKnowledgeTitles: titles, toolResult: { sonuc: text || 'Bilgi bankasında ilgili kayıt bulunamadı.' } }
   }
   return runStep(req, clinicId)
@@ -320,6 +335,7 @@ async function runStep(req: FlowSimulationRequest, clinicId: string | undefined)
   const modelName = process.env.GEMINI_SIMULATION_MODEL || 'gemini-3.8-flash'
 
   const userMessage = (req.userMessage || '').trim()
+  let followupPrompt: string | undefined
   let currId: string | null = req.currentNodeId ?? nodes.find(n => n.type === 'START')?.id ?? null
 
   // 1. Check Global Keyword Triggers first if user sent a message
@@ -351,13 +367,13 @@ async function runStep(req: FlowSimulationRequest, clinicId: string | undefined)
 
   if (userMessage && !matchedGlobalFound) {
     try {
-      const docs = await retrieveTopK(userMessage, 3, direction)
+      const docs = await searchKnowledge(userMessage, { limit: 3, direction })
       if (docs.length > 0) {
-        usedKnowledgeTitles.push(...docs.map(d => d.title))
-        ragContext = await buildRagPrompt(docs)
+        usedKnowledgeTitles.push(...docs.map(d => d.documentName))
+        ragContext = docs.map(d => `${d.documentName}:\n${d.chunkText}`).join('\n\n')
       }
-    } catch {
-      // RAG optional in simulation if embeddings aren't configured
+    } catch (error) {
+      console.error('[FlowSimulator] Bilgi bankası okunamadı:', error)
     }
 
     const fieldNodes = nodes.filter(n => n.type === 'FIELD' && n.data.fieldName)
@@ -483,6 +499,7 @@ Görev:
         text: `🔀 Koşul Dalı Seçildi: ${req.manualBranch === 'true' ? '✅ EVET (Yeşil Yol)' : '❌ HAYIR (Kırmızı Yol)'}`,
       })
       if (outEdge) {
+        if (req.manualBranch === 'true' && condNode.data.stockRepeat) resetStockRepeatFields(condNode, fields)
         if (!visitedEdgeIds.includes(outEdge.id)) visitedEdgeIds.push(outEdge.id)
         currId = outEdge.target
       }
@@ -558,7 +575,14 @@ Görev:
     }
 
     if (node.type === 'FIELD') {
-      if (!isFieldSatisfied(node, fields)) {
+      if (node.data.lookupResult) {
+        followupPrompt = lookupFollowup(node, fields, req.currentNodeId === node.id)
+        if (followupPrompt) {
+          if (node.data.fieldName) delete fields[node.data.fieldName]
+          stoppedNode = node
+          break
+        }
+      } else if (!isFieldSatisfied(node, fields)) {
         stoppedNode = node
         break
       }
@@ -593,7 +617,7 @@ Görev:
             fields,
           })
           for (const [ck, cv] of Object.entries(condPatch)) {
-            if (cv !== undefined && cv !== null && fields[ck] === undefined) {
+            if (cv !== undefined && cv !== null && (node.data.stockLookup || node.data.dynamicLookup || fields[ck] === undefined)) {
               fields[ck] = Array.isArray(cv) ? cv.join(', ') : String(cv)
             }
           }
@@ -601,6 +625,7 @@ Görev:
       }
 
       const matched = evaluateDeterministicCondition(node, fields, aiIntentMatched, direction)
+      if (matched && node.data.stockRepeat) resetStockRepeatFields(node, fields)
       const branch = matched ? 'true' : 'false'
       const condDisplay =
         node.data.label ||
@@ -748,19 +773,25 @@ Görev:
   let stepInstruction = ''
   if (stoppedNode?.type === 'START') {
     stepInstruction = `Yalnızca şu karşılama mesajını söyle: "${greetingText}". Karşılamayı söyledikten sonra DUR ve müşterinin konuşmasını bekle; başka soru sorma.`
+  } else if (followupPrompt) {
+    stepInstruction = followupPrompt
   } else if (stoppedNode?.type === 'FIELD') {
     const readableField = readableNodeFieldLabel(stoppedNode)
-    stepInstruction = `${triggeredActionSummary ? `Önce şu işlemin gerçekleştiğini belirt: "${triggeredActionSummary}". Ardından ` : ''}Şu anki akış adımında müşteriden YALNIZCA "${readableField}" (${stoppedNode.data.fieldName}) bilgisini istemelisin. Sorulacak soru: "${stoppedNode.data.description || `${readableField} bilgisini paylaşır mısınız?`}". Bu tek soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; başka adımın sorusunu peşine ekleme.`
+    stepInstruction = stoppedNode.data.stockResponses
+      ? `Müşteriye şu yanıtı ve soruyu ilet: "${stockQuestionMessage(stoppedNode, fields)}" Ardından cevabını bekle.`
+      : `${triggeredActionSummary ? `Önce şu işlemin gerçekleştiğini belirt: "${triggeredActionSummary}". Ardından ` : ''}Şu anki akış adımında müşteriden YALNIZCA "${readableField}" (${stoppedNode.data.fieldName}) bilgisini istemelisin. Sorulacak soru: "${stoppedNode.data.description || `${readableField} bilgisini paylaşır mısınız?`}". Bu tek soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; başka adımın sorusunu peşine ekleme.`
   } else if (stoppedNode?.type === 'CONDITION') {
     stepInstruction = `Şu anki adımda müşterinin niyetini ("${stoppedNode.data.conditionValue}") anlamak için nasıl yardımcı olabileceğini sor ve müşterinin konuşmasını bekle.`
   } else if (stoppedNode?.type === 'ACTION' && (stoppedNode.data.action === 'wait_reprompt' || stoppedNode.data.action === 'wait')) {
-    const waitMsg = renderFlowTemplate(String(stoppedNode.data.message || 'Sizi dinliyorum, nasıl yardımcı olabilirim?'), fields)
+    const waitMsg = stoppedNode.data.lookupResult
+      ? flowEndMessage(stoppedNode, fields)
+      : renderFlowTemplate(String(stoppedNode.data.message || 'Sizi dinliyorum, nasıl yardımcı olabilirim?'), fields)
     stepInstruction = `Müşteriye "${waitMsg}" cümlesini söyle ve konuşmasını bekle.`
   } else if (stoppedNode?.type === 'ACTION' && (stoppedNode.data.action === 'transfer_call' || stoppedNode.data.action === 'transfer') && fields[`_transferConfirm_${stoppedNode.id}`] === 'asked') {
     const confirmQ = renderFlowTemplate(String(stoppedNode.data.confirmationQuestion || 'Sizi yetkili birime aktarmamı ister misiniz?'), fields)
     stepInstruction = `Müşteriye yalnızca şu aktarım onay sorusunu sor: "${confirmQ}" ve cevabını bekle.`
   } else if (stoppedNode?.type === 'END' || completed) {
-    const closeMsg = stoppedNode?.data?.message || 'Görüşmeyi nazikçe tamamla ve iyi günler dile.'
+    const closeMsg = stoppedNode ? flowEndMessage(stoppedNode, fields) : 'Görüşmeyi nazikçe tamamla ve iyi günler dile.'
     stepInstruction = `${triggeredActionSummary ? `Gerçekleşen işlem bilgisini müşteriye söyle: "${triggeredActionSummary}". ` : ''}Akış tamamlandı. Kapanış mesajı: "${closeMsg}".`
   }
 
@@ -854,11 +885,13 @@ SIRADAKİ ZORUNLU GÖREVİN: ${stepInstruction}`
       text: `🤖 AI Asistan: ${triggeredActionSummary}`,
     })
   }
-  if (stoppedNode?.type === 'FIELD') {
+  if (followupPrompt) {
+    logs.push({ role: 'ai', text: req.currentNodeId === stoppedNode?.id ? 'Hangi konuda yardımcı olabilirim?' : followupPrompt })
+  } else if (stoppedNode?.type === 'FIELD') {
     const readableField = readableNodeFieldLabel(stoppedNode)
     logs.push({
       role: 'ai',
-      text: `🤖 AI Sorusu (${readableField}): "${stoppedNode.data.description || `${readableField} bilgisini paylaşır mısınız?`}"`,
+      text: `🤖 AI Sorusu (${readableField}): "${stoppedNode.data.stockResponses ? stockQuestionMessage(stoppedNode, fields) : stoppedNode.data.description || `${readableField} bilgisini paylaşır mısınız?`}"`,
     })
   } else if (stoppedNode?.type === 'ACTION' && (stoppedNode.data.action === 'wait_reprompt' || stoppedNode.data.action === 'wait')) {
     const waitMsg = renderFlowTemplate(String(stoppedNode.data.message || 'Sizi dinliyorum, nasıl yardımcı olabilirim?'), fields)
@@ -875,7 +908,7 @@ SIRADAKİ ZORUNLU GÖREVİN: ${stepInstruction}`
   } else if (stoppedNode?.type === 'END') {
     logs.push({
       role: 'ai',
-      text: `⏹️ [${stoppedNode.data.label || 'Görüşme Tamamlandı'}]: ${stoppedNode.data.message || 'Görüşme nazikçe sonlandırıldı.'}`,
+      text: `⏹️ [${stoppedNode.data.label || 'Görüşme Tamamlandı'}]: ${flowEndMessage(stoppedNode, fields)}`,
     })
   }
 

@@ -1,4 +1,6 @@
 import { and, eq, gte, lte } from 'drizzle-orm'
+import { createHash } from 'node:crypto'
+import { kpiBreakdownShowsShares } from '../../../client/lib/kpi-chart-options'
 import { db } from '../db/client'
 import { dentalAppointments, dynamicRowLinks, dynamicRows, shifts } from '../db/schema'
 import {
@@ -30,6 +32,7 @@ const AI_SOURCE_LABELS: Record<string, string> = {
   whatsapp: 'WhatsApp',
   embedding: 'Bilgi bankası',
   simulator: 'Simülatör',
+  kpi_builder: 'Analiz kartı önerileri',
 }
 
 const TRY_FORMAT = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' })
@@ -85,6 +88,7 @@ export interface KpiUnitFormat {
 }
 
 export interface KpiCardConfig {
+  alert?: { operator: 'gt' | 'gte' | 'lt' | 'lte' | 'eq'; threshold: number }
   id: string
   title: string
   sourceId: string
@@ -148,6 +152,8 @@ export interface KpiTimeMetric extends KpiMetricBase {
 
 export interface KpiBreakdownMetric extends KpiMetricBase {
   kind: 'breakdown'
+  headlineValue?: number
+  showShares?: boolean
   items: { name: string; value: number }[]
 }
 
@@ -1006,10 +1012,14 @@ function evaluateOne(cfg: KpiCardConfig, datasets: Map<string, ResolvedDataset>)
   }
 
   const filtered = allRows.filter((r) => matchesFilter(r, cfg.filterColumnId, cfg.filterValue))
+  const now = new Date()
+  const alertEnd = range === 'this_month'
+    ? new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
   const inRange = bounds.start
     ? filtered.filter((r) => {
       const d = getRowDate(r, cfg.dateColumnId)
-      return d ? d >= bounds.start! : range === 'all'
+      return d ? d >= bounds.start! && (!cfg.alert || d < alertEnd) : range === 'all'
     })
     : filtered
 
@@ -1098,7 +1108,11 @@ function evaluateOne(cfg: KpiCardConfig, datasets: Map<string, ResolvedDataset>)
       .sort((a, b) => b.value - a.value)
       .slice(0, 7)
 
-    return { ...base, kind: 'breakdown', items }
+    return {
+      ...base, kind: 'breakdown', items,
+      headlineValue: aggregateRows(inRange, cfg.aggregation, cfg.valueColumnId),
+      showShares: kpiBreakdownShowsShares(cfg, descriptor),
+    }
   }
 
   if (cfg.kind === 'goal') {
@@ -1127,7 +1141,6 @@ function evaluateOne(cfg: KpiCardConfig, datasets: Map<string, ResolvedDataset>)
   }
 
   const points: { label: string; value: number }[] = []
-  const now = new Date()
 
   if (range === 'today') {
     const val =
@@ -1216,6 +1229,35 @@ const OPTIONAL_LIVE_PRESET_IDS = new Set([
   'preset-ai-spend',
 ])
 
+export function buildKpiCandidates(sources: KpiSourceDescriptor[]): KpiCardConfig[] {
+  const cards: KpiCardConfig[] = []
+  for (const source of sources) {
+    if (source.id === 'builtin:assistant_live') continue
+    const snapshot = ['builtin:stock', 'builtin:staff', 'local:offerings'].includes(source.id)
+    const dateColumnId = snapshot ? null : source.columns.find(col => col.fieldType === 'date')?.id || '__createdAt__'
+    const dateRange = snapshot ? 'all' : '30d'
+    const numeric = source.columns.filter(col => col.fieldType === 'number' || col.fieldType === 'currency')
+    const groups = source.columns.filter(col => ['select', 'multiselect', 'boolean', 'relation'].includes(col.fieldType))
+    const add = (kind: 'time' | 'breakdown', aggregation: 'count' | 'sum', valueColumnId: string | null, groupByColumnId: string | null, title: string) => {
+      const signature = JSON.stringify([source.id, kind, aggregation, valueColumnId, groupByColumnId])
+      cards.push({
+        id: `ai-${createHash('sha256').update(signature).digest('hex').slice(0, 24)}`,
+        title: title.slice(0, 100), sourceId: source.id, kind, aggregation, valueColumnId,
+        groupByColumnId, dateColumnId, dateRange, chart: kind === 'breakdown' ? 'donut' : snapshot ? 'number' : 'line',
+      })
+    }
+    add('time', 'count', null, null, `${source.name} kayıt sayısı`)
+    for (const column of numeric) {
+      add('time', 'sum', column.id, null, `${source.name} · Toplam ${column.name}`)
+      for (const group of groups) {
+        add('breakdown', 'sum', column.id, group.id, `${source.name} · ${group.name} ve Toplam ${column.name}`)
+      }
+    }
+    for (const group of groups) add('breakdown', 'count', null, group.id, `${source.name} · ${group.name} dağılımı`)
+  }
+  return cards
+}
+
 export function buildSmartPresets(sources: KpiSourceDescriptor[]): KpiCardConfig[] {
   const presets: KpiCardConfig[] = [
     {
@@ -1272,7 +1314,7 @@ export function buildSmartPresets(sources: KpiSourceDescriptor[]): KpiCardConfig
   ]
   const dynamicSources = sources.filter((s) => s.kind === 'dynamic_table')
 
-  for (const src of dynamicSources.slice(0, 4)) {
+  for (const src of dynamicSources) {
     const moneyCol = src.columns.find((c) => c.fieldType === 'currency')
     const numCol = src.columns.find((c) => c.fieldType === 'number')
     const catCol = src.columns.find((c) => c.fieldType === 'select' || c.fieldType === 'boolean')
@@ -1308,7 +1350,7 @@ export function buildSmartPresets(sources: KpiSourceDescriptor[]): KpiCardConfig
     } else {
       presets.push({
         id: `preset-${src.id}-count`,
-        title: `Toplam ${src.name}`,
+        title: numCol ? `${src.name} — ${numCol.name} toplamı` : `Toplam ${src.name}`,
         sourceId: src.id,
         kind: 'time',
         aggregation: numCol ? 'sum' : 'count',
@@ -1390,6 +1432,18 @@ export function buildSmartPresets(sources: KpiSourceDescriptor[]): KpiCardConfig
     }
   )
 
+  const measurementKey = (card: KpiCardConfig) => JSON.stringify([
+    card.sourceId, card.kind, card.aggregation, card.valueColumnId ?? null, card.groupByColumnId ?? null,
+  ])
+  const measurements = new Set(presets.map(measurementKey))
+  for (const card of buildKpiCandidates(dynamicSources)) {
+    if (card.kind === 'breakdown' && card.aggregation !== 'count') continue
+    const key = measurementKey(card)
+    if (measurements.has(key)) continue
+    measurements.add(key)
+    presets.push(card)
+  }
+
   return presets
 }
 
@@ -1413,9 +1467,15 @@ export async function getSavedKpiCards(): Promise<KpiCardConfig[] | null> {
 }
 
 export async function saveKpiCards(cards: KpiCardConfig[]): Promise<KpiCardConfig[]> {
+  if (cards.length > 24) throw new Error('En fazla 24 analiz kartı kaydedebilirsiniz.')
+  for (const card of cards) {
+    if (card?.alert !== undefined && (
+      !card.alert || !['gt', 'gte', 'lt', 'lte', 'eq'].includes(card.alert.operator) ||
+      !Number.isFinite(card.alert.threshold) || card.alert.threshold < 0
+    )) throw new Error('Uyarı koşulu geçersiz.')
+  }
   const sanitized = cards
     .filter((c) => c && typeof c.id === 'string' && typeof c.sourceId === 'string')
-    .slice(0, 24)
   await setSetting(KPI_SETTINGS_KEY, JSON.stringify(sanitized))
   return sanitized
 }

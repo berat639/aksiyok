@@ -115,14 +115,14 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
           replyText = 'WhatsApp bildirim tercihiniz kapatıldı. Dilerseniz destek almak için buradan yazabilirsiniz.'
         } else {
           const allowLocationSharing = (await getSetting('ai.whatsapp.allow_location_sharing', clinic.id)) !== 'false'
-          const locationUrl = allowLocationSharing && detectLocationRequest(message.text)
-            ? await getSetting('whatsapp.location_url', clinic.id)
-            : null
+          let locationUrl: string | null = null
+          if (allowLocationSharing && detectLocationRequest(message.text)) {
+            const { getBusinessProfile } = await import('./business-profile')
+            if (!await getBusinessProfile(clinic.id)) locationUrl = await getSetting('whatsapp.location_url', clinic.id)
+          }
           if (locationUrl) {
             const locationMessage = await getSetting('whatsapp.location_message', clinic.id)
-            const defaultLocText = clinic.businessTemplate === 'dental_clinic'
-              ? 'Kliniğimizin konumuna aşağıdaki bağlantıdan ulaşabilirsiniz:'
-              : 'İşletmemizin konumuna aşağıdaki bağlantıdan ulaşabilirsiniz:'
+            const defaultLocText = 'İşletmemizin konumuna aşağıdaki bağlantıdan ulaşabilirsiniz:'
             replyText = `${locationMessage || defaultLocText}\n${locationUrl}`
           }
         }
@@ -139,6 +139,7 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
           const isFirstTurn = history.length === 0
           const isVagueOpening = isFirstTurn && isNonSubstantiveWhatsAppOpening(message.text)
           const prompt = await buildSystemPrompt('', 'whatsapp')
+          const { BUSINESS_PROFILE_FLOW_RULE, BUSINESS_PROFILE_MARKER } = await import('./business-profile')
           let flowStepInstruction = ''
           let dynamicProfileContext = ''
           let waEngine: import('./flow-engine').FlowEngine | null = null
@@ -179,8 +180,8 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
             history,
             systemPrompt: `${prompt}${dynamicProfileContext}${flowStepInstruction}
 
-Kanal: WhatsApp. ${clinic.businessTemplate === 'dental_clinic' ? 'Klinik' : 'İşletme'}: ${clinic.name}. Tarih/saat: ${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}.
-Doğrulanmış telefon: ${conversation.patientPhone || 'bilinmiyor'}.`,
+Kanal: WhatsApp. İşletme: ${clinic.name}. Tarih/saat: ${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}.
+Doğrulanmış telefon: ${conversation.patientPhone || 'bilinmiyor'}.${prompt.includes(BUSINESS_PROFILE_MARKER) ? `\n${BUSINESS_PROFILE_FLOW_RULE}` : ''}`,
             tools: [...tools, ...extraWaTools],
             executeTool: (name, args) => executeWhatsAppTool(name, args, { clinicId: clinic.id, conversationId, messageId: message.id, phone: conversation.patientPhone, flowEngine: waEngine }),
           })

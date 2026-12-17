@@ -207,6 +207,7 @@ describe('FlowBuilder DOM Bileşen Testleri', () => {
     flowByDirection?: Record<string, { nodes: any[]; edges: any[] }>
     appointmentConfigs?: any[]
     moduleConfigs?: any[]
+    effectiveStockTables?: any[]
   }) => {
     const tables = opts?.tables ?? MOCK_TABLES
     const doctorRows = opts?.doctorRows ?? [
@@ -232,6 +233,7 @@ describe('FlowBuilder DOM Bileşen Testleri', () => {
               relations: [],
               appointmentConfigs: opts?.appointmentConfigs ?? [],
               moduleConfigs: opts?.moduleConfigs ?? [],
+              ...(opts?.effectiveStockTables ? { effectiveStockTables: opts.effectiveStockTables } : {}),
             }),
             { status: 200 },
           )
@@ -289,6 +291,41 @@ describe('FlowBuilder DOM Bileşen Testleri', () => {
     })
     container.remove()
     vi.unstubAllGlobals()
+  })
+
+  it('etkin stok tablosu için şablonu seçicide sunar ve onayla yükler', async () => {
+    const stock: DynamicTableDef = {
+      ...MOCK_TABLES[0],
+      id: 'stock',
+      name: 'Ofis Malzemeleri',
+      slug: 'ofis_malzemeleri',
+      columns: [
+        { ...MOCK_TABLES[0].columns[0], id: 'product', tableId: 'stock', name: 'Ürün', slug: 'urun' },
+        { ...MOCK_TABLES[0].columns[1], id: 'quantity', tableId: 'stock', name: 'Miktar', slug: 'miktar', fieldType: 'number' },
+      ],
+    }
+    setupFetchMock({
+      tables: [stock],
+      effectiveStockTables: [{ tableId: 'stock', moduleRole: 'stock_inventory', mapping: { quantityColumnId: 'quantity' } }],
+    })
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    await act(async () => { root.render(<FlowBuilder direction="whatsapp" />) })
+    await flushAsync()
+    const select = container.querySelector('select[aria-label="Hazır şablon yükle"]') as HTMLSelectElement
+    expect(Array.from(select.options).some(option => option.value === 'stock_lookup:stock')).toBe(true)
+    await act(async () => {
+      select.value = 'stock_lookup:stock'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(confirm).toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="rf-node-lookup"]')?.textContent).toContain('Ürün bulundu mu?')
+    expect(container.querySelector('[data-testid="rf-node-end"]')?.textContent).toContain('Görüşmeyi Bitir')
+    expect(container.querySelectorAll('[data-testid="rf-node-end"]')).toHaveLength(1)
+    await act(async () => { (container.querySelector('[data-testid="rf-node-end"]') as HTMLElement).click() })
+    expect(container.textContent).toContain('Özel Kapanış Cümlesi')
+    expect(container.textContent).not.toContain('Stok mevcutsa')
+    expect(savedPayloads).toHaveLength(0)
   })
 
   it('FieldNode dinamik tablo/sütun (relation dahil) seçer, AI Sorusuna kesinlikle dokunmaz ve kullanıcının düzenlemesine izin verir', async () => {

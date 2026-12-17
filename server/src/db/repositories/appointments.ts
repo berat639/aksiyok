@@ -144,7 +144,7 @@ export async function createFlowAppointment(
   const timeVal = String(safeFields.saat ?? safeFields.time ?? '')
   const typeVal = String(safeFields.randevu_turu ?? safeFields.islem_turu ?? safeFields.tur ?? '')
   const clinicId = String(safeFields._clinicId ?? currentClinicId() ?? '')
-  if (!clinicId) throw new Error('Randevu için klinik bağlamı gerekli')
+  if (!clinicId) throw new Error('Randevu için işletme bağlamı gerekli')
 
   console.log('[createFlowAppointment]', { name, phone, dateVal, timeVal, typeVal })
 

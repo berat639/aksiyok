@@ -1,6 +1,5 @@
 // İşletme ve Kayıtlar sekmesinin saf (tarayıcı güvenli) veri katmanı.
-// Genel işletme bilgileri ile ürün/hizmet kayıtları şimdilik yalnızca tarayıcıda
-// (localStorage) saklanır; sunucu tarafı bağlantısı sonraki aşamada eklenecek.
+// Genel işletme bilgileri sunucuda, ürün/hizmet kayıtları tarayıcıda saklanır.
 
 export const WEEK_DAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'] as const
 export const WEEK_DAYS_SHORT = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'] as const
@@ -12,7 +11,7 @@ export type WeeklyHours = DayHours[]
 
 export type BusinessLocation = { lat: number; lng: number; address: string }
 
-/** Ana işletmeyle aynı kategorideki ek işletme / şube kaydı. */
+/** Ek işletme / şube kaydı. */
 export type ExtraBusiness = {
   id: string
   name: string
@@ -28,7 +27,7 @@ export type BusinessProfile = {
   location: BusinessLocation | null
   addressDirections: string
   hours: WeeklyHours
-  /** Aynı kategorideki ek işletmeler / şubeler (kategori ana işletmeden miras alınır). */
+  /** Ek işletmeler / şubeler. */
   extraBusinesses?: ExtraBusiness[]
   updatedAt?: string
 }
@@ -36,11 +35,8 @@ export type BusinessProfile = {
 export type OfferingKind = 'urun' | 'hizmet'
 export type OfferingItem = { id: string; kind: OfferingKind; title: string; content: string; updatedAt: string }
 
-/* ─────────────────────────── Kategoriler ─────────────────────────── */
-
 export type CategoryGroup = { id: string; label: string; items: string[] }
 
-/** Google İşletme Profili'ndeki "Popüler kategorileri keşfedin" yapısına benzer gruplar. */
 export const CATEGORY_GROUPS: CategoryGroup[] = [
   { id: 'yiyecek', label: 'Yiyecek ve İçecek', items: ['Restoran', 'Kafe', 'Kahve Dükkanı', 'Fırın', 'Pastane', 'Tatlıcı', 'Bar', 'Fast Food Restoranı', 'Pizza Restoranı', 'Kebapçı', 'Balık Restoranı', 'Catering Hizmeti'] },
   { id: 'alisveris', label: 'Alışveriş', items: ['Giyim Mağazası', 'Ayakkabı Mağazası', 'Elektronik Mağazası', 'Market', 'Süpermarket', 'Kuyumcu', 'Çiçekçi', 'Kitapçı', 'Mobilya Mağazası', 'Optik Mağazası', 'Oyuncak Mağazası', 'Hırdavatçı'] },
@@ -57,16 +53,10 @@ export const CATEGORY_GROUPS: CategoryGroup[] = [
 ]
 
 export const foldTr = (value: string) =>
-  value
-    .toLocaleLowerCase('tr-TR')
-    .replace(/ı/g, 'i')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
+  value.toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
 
 export type CategoryMatch = { label: string; group: string }
 
-/** Tüm gruplarda Türkçe karakter duyarsız arama; önce başı eşleşenler gelir. */
 export function searchCategories(query: string, limit = 8, exclude: string[] = []): CategoryMatch[] {
   const q = foldTr(query)
   if (!q) return []
@@ -171,7 +161,7 @@ export type ProfileIssues = Partial<Record<'name' | 'primaryCategory' | 'locatio
 export function validateProfile(p: BusinessProfile): ProfileIssues {
   const issues: ProfileIssues = {}
   if (!p.name.trim()) issues.name = 'İşletme adı gerekli.'
-  if (!p.primaryCategory.trim()) issues.primaryCategory = 'Bir işletme kategorisi seçin.'
+  // if (!p.primaryCategory.trim()) issues.primaryCategory = 'Bir işletme kategorisi seçin.'
   if (!p.location) issues.location = 'İşletme konumunu belirleyin.'
   const dayIssue = validateWeek(p.hours).find(Boolean)
   if (dayIssue) issues.hours = dayIssue
@@ -189,11 +179,11 @@ export function validateExtraBusiness(b: ExtraBusiness): ProfileIssues {
   return issues
 }
 
-/** Profil doluluk yüzdesi (ad, kategori, konum, adres tarifi, çalışma saatleri). */
+/** Profil doluluk yüzdesi (ad, konum, adres tarifi ve çalışma saatleri). */
 export function profileCompletion(p: BusinessProfile): number {
   const checks = [
     Boolean(p.name.trim()),
-    Boolean(p.primaryCategory),
+    // Boolean(p.primaryCategory),
     Boolean(p.location),
     Boolean(p.addressDirections.trim()),
     p.hours.some((d) => d.open) && !validateWeek(p.hours).some(Boolean),
@@ -275,7 +265,7 @@ export function parseStoredOfferings(raw: string | null): OfferingItem[] {
   }
 }
 
-/** Profilin zorunlu alanları (ad, ana kategori, konum, çalışma saatleri) dolu mu? */
+/** Profilin zorunlu alanları (ad, konum, çalışma saatleri) dolu mu? */
 export function isBusinessProfileFilled(p: BusinessProfile | null | undefined): boolean {
   if (!p) return false
   return Object.keys(validateProfile(p)).length === 0
@@ -339,8 +329,11 @@ const safeStorage = (): Storage | null => {
   }
 }
 
+export const loadSavedBusinessProfile = (scope?: string | null): BusinessProfile | null =>
+  parseStoredProfile(safeStorage()?.getItem(scoped(PROFILE_KEY, scope)) ?? null)
+
 export const loadBusinessProfile = (scope?: string | null): BusinessProfile | null => {
-  const stored = parseStoredProfile(safeStorage()?.getItem(scoped(PROFILE_KEY, scope)) ?? null)
+  const stored = loadSavedBusinessProfile(scope)
   if (stored) return stored
   if (isLocalDevSeedHost()) return ONLINE_EMLAKTAN_LOCAL_SEED
   return null
@@ -349,6 +342,56 @@ export const saveBusinessProfile = (profile: BusinessProfile, scope?: string | n
   const next = { ...profile, updatedAt: new Date().toISOString() }
   try { safeStorage()?.setItem(scoped(PROFILE_KEY, scope), JSON.stringify(next)) } catch { /* depolama dolu/kapalı */ }
   return next
+}
+
+async function requestBusinessProfile(init?: RequestInit): Promise<BusinessProfile | null> {
+  let response: Response
+  try {
+    response = await fetch('/api/admin/settings/business-profile', { credentials: 'include', ...init })
+  } catch (error) {
+    console.error('İşletme bilgileri sunucusuna ulaşılamadı:', error)
+    throw new Error('İşletme bilgileri sunucusuna ulaşılamıyor.')
+  }
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch (error) {
+    console.error('İşletme bilgileri yanıtı okunamadı:', error)
+    throw new Error('İşletme bilgileri sunucusunun yanıtı okunamadı.')
+  }
+  if (!response.ok) {
+    const message = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+      ? data.error : 'İşletme bilgileri sunucuya bağlanamadı.'
+    throw new Error(message)
+  }
+  if (!data || typeof data !== 'object' || !('profile' in data)) throw new Error('İşletme bilgileri okunamadı.')
+  if (data.profile === null) return null
+  const profile = parseStoredProfile(JSON.stringify(data.profile))
+  if (!profile) throw new Error('İşletme bilgileri okunamadı.')
+  return profile
+}
+
+export async function loadSharedBusinessProfile(scope?: string | null): Promise<BusinessProfile | null> {
+  const remote = await requestBusinessProfile()
+  if (remote) return remote
+  const local = scope ? loadSavedBusinessProfile(scope) : null
+  if (!local || !isBusinessProfileFilled(local)
+    || (local.extraBusinesses || []).some((unit) => Object.keys(validateExtraBusiness(unit)).length > 0)) return null
+  return requestBusinessProfile({
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile: local, onlyIfMissing: true }),
+  })
+}
+
+export async function saveSharedBusinessProfile(profile: BusinessProfile): Promise<BusinessProfile> {
+  const saved = await requestBusinessProfile({
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile }),
+  })
+  if (!saved) throw new Error('İşletme bilgileri kaydedilemedi.')
+  return saved
 }
 export const loadOfferings = (scope?: string | null) => parseStoredOfferings(safeStorage()?.getItem(scoped(OFFERINGS_KEY, scope)) ?? null)
 export const saveOfferings = (items: OfferingItem[], scope?: string | null) => {

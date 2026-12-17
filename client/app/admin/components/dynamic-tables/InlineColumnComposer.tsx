@@ -45,8 +45,10 @@ interface InlineColumnComposerProps {
   editingColumn: DynamicColumnDef | null
   initialFieldType?: DynamicFieldType
   allowCreateNewTable?: boolean
+  simpleRelations?: boolean
   allowChangePrimaryTitle?: boolean
   isSystemLocked?: boolean
+  lockedLabel?: string
   onClose: () => void
   onSaved: () => void
 }
@@ -57,8 +59,10 @@ export default function InlineColumnComposer({
   editingColumn,
   initialFieldType = 'text',
   allowCreateNewTable = true,
+  simpleRelations = false,
   allowChangePrimaryTitle = true,
   isSystemLocked = false,
+  lockedLabel = 'Standart Ön Muhasebe Alanı (Silinemez)',
   onClose,
   onSaved,
 }: InlineColumnComposerProps) {
@@ -113,12 +117,12 @@ export default function InlineColumnComposer({
         { id: 'aktif', label: 'Aktif' },
         { id: 'beklemede', label: 'Beklemede' },
       ])
-      setTargetTableId(otherTables[0]?.id || (allowCreateNewTable ? '__new__' : ''))
+      setTargetTableId(simpleRelations ? '' : otherTables[0]?.id || (allowCreateNewTable ? '__new__' : ''))
       setNewTargetTableName('')
       setRelationChoice('both_many')
     }
     setNewOptionLabel('')
-  }, [editingColumn, initialFieldType, table.id, table.columns.length, allowCreateNewTable])
+  }, [editingColumn, initialFieldType, table.id, table.columns.length, allowCreateNewTable, simpleRelations])
 
   const isEditingRelationCol = editingColumn?.fieldType === 'relation'
 
@@ -204,7 +208,7 @@ export default function InlineColumnComposer({
             sourceColumnName: sourceTableId === table.id ? customColName : undefined,
             inverseColumnName: targetId === table.id ? customColName : undefined,
             cardinality,
-            createInverseColumn: true,
+            createInverseColumn: !simpleRelations,
             onDelete: 'set_null',
           }),
         })
@@ -378,7 +382,7 @@ export default function InlineColumnComposer({
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {editingColumn && isSystemLocked && (
             <span className={depth.badge} style={{ fontSize: 11, padding: '2px 8px' }}>
-              Standart Ön Muhasebe Alanı (Silinemez)
+              {lockedLabel}
             </span>
           )}
           {editingColumn && !isSystemLocked && !confirmDelete && (
@@ -395,7 +399,11 @@ export default function InlineColumnComposer({
           )}
           {editingColumn && !isSystemLocked && confirmDelete && (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--danger)' }}>Emin misiniz?</span>
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--danger)' }}>
+                {simpleRelations && isEditingRelationCol
+                  ? 'Kayıt eşleşmeleri ve diğer tablodaki bağlantı sütunu da kaldırılabilir. Emin misiniz?'
+                  : 'Emin misiniz?'}
+              </span>
               <button
                 type="button"
                 disabled={saving}
@@ -454,7 +462,7 @@ export default function InlineColumnComposer({
                 style={{ minHeight: 27, padding: '2px 10px', fontSize: 11.5 }}
               >
                 {isRel && <Link2 size={12} color={selected ? '#ffffff' : undefined} />}
-                <span>{HUMAN_FIELD_LABELS[ft]}</span>
+                <span>{simpleRelations && isRel ? 'Bağlı sütun' : HUMAN_FIELD_LABELS[ft]}</span>
               </button>
             )
           })}
@@ -508,7 +516,7 @@ export default function InlineColumnComposer({
         </div>
 
         {/* Live Cell Preview Strip */}
-        <div
+        {!(simpleRelations && fieldType === 'relation') && <div
           className={depth.subcard}
           style={{
             display: 'flex',
@@ -530,7 +538,7 @@ export default function InlineColumnComposer({
             </span>
             {renderPreviewCellValue()}
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Relation Picker when "Başka Tablodan Seçim" is selected */}
@@ -541,7 +549,17 @@ export default function InlineColumnComposer({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 12, fontWeight: 700 }}>Hangi tabloyla bağlansın?</span>
-            {otherTables.map((t) => (
+            {simpleRelations ? (
+              <select
+                aria-label="Bağlanacak tablo"
+                value={targetTableId}
+                onChange={(event) => setTargetTableId(event.target.value)}
+                className={depth.input}
+              >
+                <option value="">Tablo seçin…</option>
+                {otherTables.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            ) : otherTables.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -580,7 +598,7 @@ export default function InlineColumnComposer({
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 6 }}>
+          {!simpleRelations && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 6 }}>
             {[
               {
                 key: 'both_many' as const,
@@ -615,7 +633,7 @@ export default function InlineColumnComposer({
                 {opt.label}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       )}
 

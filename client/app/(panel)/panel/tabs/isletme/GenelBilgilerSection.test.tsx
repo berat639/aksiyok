@@ -38,7 +38,15 @@ const type = async (el: HTMLInputElement | HTMLTextAreaElement, value: string) =
 }
 
 function mockFetch() {
-  return vi.fn(async (url: string) => {
+  let profile: unknown = null
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith('/api/admin/settings/business-profile')) {
+      if (init?.method === 'PUT') {
+        const payload = JSON.parse(String(init.body))
+        if (!payload.onlyIfMissing || !profile) profile = payload.profile
+      }
+      return { ok: true, json: async () => ({ profile }) } as Response
+    }
     const body = url.startsWith('/api/calendar/working-hours')
       ? { startTime: '09:00', endTime: '19:00', workingDays: [0, 1, 2, 3, 4, 5] }
       : url.startsWith('/api/admin/settings/working-hours')
@@ -71,7 +79,8 @@ describe('GenelBilgilerSection', () => {
     expect(container.textContent).toContain('Ana İşletme')
     expect(container.textContent).toContain('İşletme Ekle')
     expect(container.textContent).toContain('Bugün:')
-    expect(container.textContent).toContain('İşletme adı ve kategorisi')
+    expect(container.textContent).toContain('İşletme adı')
+    expect(container.textContent).not.toContain('İşletme kategorisi')
     expect(container.textContent).toContain('Çalışma saatleri')
     expect(container.textContent).toContain('Tam Adres Tarifi')
     expect(container.textContent).toContain('Konum ve Google Harita')
@@ -82,35 +91,104 @@ describe('GenelBilgilerSection', () => {
     expect(container.querySelector('#isletme-konum-ara')).toBeTruthy()
   })
 
-  it('kategori alanı tek kategori seçer ve arama ile günceller', async () => {
-    await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
-    await flush()
-
-    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
-    await act(async () => {
-      input.focus()
-      input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-    })
-    expect(container.textContent).toContain('Popüler kategorileri keşfedin')
-    await click(byText('Hizmetler'))
-    await click(byText('Çilingir'))
-    expect(container.textContent).toContain('Çilingir')
-    expect(container.textContent).not.toContain('· Birincil')
-
-    await type(container.querySelector<HTMLInputElement>('input[role="combobox"]')!, 'kuaf')
-    await click(Array.from(container.querySelectorAll('[role="option"]')).find((o) => o.textContent?.startsWith('Kuaför')))
-    expect(container.textContent).toContain('Kuaför')
-    expect(container.textContent).not.toContain('Çilingir')
-  })
-
-  it('eksik alanlarla kaydetmeye izin vermez; zorunlu alan hatalarını gösterir', async () => {
+  it('eksik alanlarla kaydetmeye izin vermez ve kategori istemez', async () => {
     await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
     await flush()
 
     await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Kaydet'))
     expect(container.textContent).toContain('İşletme adı gerekli.')
-    expect(container.textContent).toContain('Bir işletme kategorisi seçin.')
+    expect(container.textContent).not.toContain('kategori')
     expect(container.textContent).toContain('İşletme konumunu belirleyin.')
+  })
+
+  it('gizlenen kategori bilgilerini profil kaydedilirken korur', async () => {
+    const key = 'axamaz.business-profile.v1:c1'
+    window.localStorage.setItem(key, JSON.stringify({
+      name: 'İşletme', primaryCategory: 'Emlak Ofisi', extraCategories: ['Danışmanlık'],
+      location: { lat: 39.91, lng: 32.86, address: 'Ankara' }, addressDirections: '',
+      hours: Array.from({ length: 7 }, () => ({ open: true, ranges: [{ start: '09:00', end: '18:00' }] })),
+    }))
+    await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
+    await flush()
+    expect(container.textContent).not.toContain('Emlak Ofisi')
+    await type(container.querySelector<HTMLInputElement>('#isletme-adi')!, 'Yeni ad')
+    await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Kaydet'))
+    expect(JSON.parse(window.localStorage.getItem(key)!)).toMatchObject({
+      name: 'Yeni ad', primaryCategory: 'Emlak Ofisi', extraCategories: ['Danışmanlık'],
+    })
+  })
+
+  it('yerel profili yalnızca sunucuda kayıt yoksa aktarır', async () => {
+    const key = 'axamaz.business-profile.v1:c1'
+    const local = {
+      name: 'Yerel işletme', primaryCategory: '', extraCategories: [],
+      location: { lat: 39.91, lng: 32.86, address: 'Ankara' }, addressDirections: '',
+      hours: Array.from({ length: 7 }, () => ({ open: true, ranges: [{ start: '09:00', end: '18:00' }] })),
+    }
+    window.localStorage.setItem(key, JSON.stringify(local))
+    await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
+    await flush()
+    const calls = vi.mocked(fetch).mock.calls
+    const migration = calls.find(([url, init]) => url === '/api/admin/settings/business-profile' && init?.method === 'PUT')
+    expect(JSON.parse(String(migration?.[1]?.body))).toMatchObject({ onlyIfMissing: true, profile: local })
+  })
+
+  it('sunucu kaydını eski yerel kaydın üzerine yazmadan gösterir', async () => {
+    const local = {
+      name: 'Yerel işletme', primaryCategory: '', extraCategories: [],
+      location: { lat: 39.91, lng: 32.86, address: 'Ankara' }, addressDirections: '',
+      hours: Array.from({ length: 7 }, () => ({ open: true, ranges: [{ start: '09:00', end: '18:00' }] })),
+    }
+    window.localStorage.setItem('axamaz.business-profile.v1:c1', JSON.stringify(local))
+    const originalFetch = mockFetch()
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+      url === '/api/admin/settings/business-profile'
+        ? { ok: true, json: async () => ({ profile: { ...local, name: 'Sunucu işletmesi' } }) } as Response
+        : originalFetch(url, init)))
+    await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
+    await flush()
+    expect(container.querySelector<HTMLInputElement>('#isletme-adi')?.value).toBe('Sunucu işletmesi')
+    expect(JSON.parse(window.localStorage.getItem('axamaz.business-profile.v1:c1')!).name).toBe('Yerel işletme')
+    expect(vi.mocked(fetch).mock.calls.some(([url, init]) => url === '/api/admin/settings/business-profile' && init?.method === 'PUT')).toBe(false)
+  })
+
+  it('sunucu kaydı başarısız olduğunda başarı göstermeden hatayı bildirir', async () => {
+    const local = {
+      name: 'İşletme', primaryCategory: '', extraCategories: [],
+      location: { lat: 39.91, lng: 32.86, address: 'Ankara' }, addressDirections: '',
+      hours: Array.from({ length: 7 }, () => ({ open: true, ranges: [{ start: '09:00', end: '18:00' }] })),
+    }
+    window.localStorage.setItem('axamaz.business-profile.v1:c1', JSON.stringify(local))
+    const originalFetch = mockFetch()
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/admin/settings/business-profile') {
+        return init?.method === 'PUT'
+          ? { ok: false, json: async () => ({ error: 'Kaydetme yetkiniz yok.' }) } as Response
+          : { ok: true, json: async () => ({ profile: local }) } as Response
+      }
+      return originalFetch(url, init)
+    }))
+    await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
+    await flush()
+    await type(container.querySelector<HTMLInputElement>('#isletme-adi')!, 'Yeni ad')
+    await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Kaydet'))
+    await flush()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Kaydetme yetkiniz yok.')
+    expect(container.textContent).not.toContain('Genel işletme bilgileri kaydedildi.')
+    expect(JSON.parse(window.localStorage.getItem('axamaz.business-profile.v1:c1')!).name).toBe('İşletme')
+  })
+
+  it('sunucudaki kayıt okunamadığında yerel verinin üzerine yazılmasına izin vermez', async () => {
+    const originalFetch = mockFetch()
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+      url === '/api/admin/settings/business-profile'
+        ? { ok: false, json: async () => ({ error: 'Bilgiler okunamadı.' }) } as Response
+        : originalFetch(url, init)))
+    await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
+    await flush()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Sayfayı yenileyip tekrar deneyin.')
+    expect(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Kaydet')?.disabled).toBe(true)
+    expect(vi.mocked(fetch).mock.calls.some(([url, init]) => url === '/api/admin/settings/business-profile' && init?.method === 'PUT')).toBe(false)
   })
 
   it('çalışma saatleri takvim ayarından başlar, gün açıp kapatır ve özel saatleri açar', async () => {
@@ -149,14 +227,6 @@ describe('GenelBilgilerSection', () => {
     await flush()
 
     await type(container.querySelector<HTMLInputElement>('#isletme-adi')!, 'Örnek İşletme Merkez')
-    const catInput = container.querySelector<HTMLInputElement>('input[role="combobox"]')!
-    await act(async () => {
-      catInput.focus()
-      catInput.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-    })
-    await click(byText('Hizmetler'))
-    await click(byText('Çilingir'))
-
     await type(container.querySelector<HTMLInputElement>('#isletme-konum-ara')!, 'Çankaya')
     await act(async () => {
       await new Promise((r) => setTimeout(r, 360))
@@ -166,7 +236,7 @@ describe('GenelBilgilerSection', () => {
     await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'İşletme Ekle'))
     expect(container.textContent).toContain('+1 şube')
     expect(container.textContent).toContain('İşletme 2')
-    expect(container.textContent).toContain('Ortak kategori:')
+    expect(container.textContent).not.toContain('Ortak kategori:')
 
     await type(container.querySelector<HTMLInputElement>('#isletme-adi')!, 'Örnek İşletme Şube')
     expect(container.textContent).toContain('Örnek İşletme Şube')
