@@ -260,7 +260,7 @@ export async function createDoctor(data: { name: string; specialty: string; colo
   // Legacy compat — creates a calisan user with a generated email
   const hash = await Bun.password.hash('Calisan123!')
   const [row] = await db.insert(users).values({
-    email: `calisan.${Date.now()}@axamaz.com`,
+    email: `calisan.${Date.now()}@aksatmaz.com`,
     passwordHash: hash,
     name: data.name,
     role: 'calisan',

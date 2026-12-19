@@ -137,11 +137,11 @@ async function trySendSignupEmailOtp(email: string, code: string, businessName: 
     await sendEmail({
       clinicId: defaultClinic?.id,
       to: email,
-      subject: 'axamaz Doğrulama Kodunuz',
-      text: `Merhaba,\n\n${businessName} hesabınız için axamaz doğrulama kodunuz: ${code}\n\nBu kod 5 dakika süreyle geçerlidir.`,
+      subject: 'aksatmaz Doğrulama Kodunuz',
+      text: `Merhaba,\n\n${businessName} hesabınız için aksatmaz doğrulama kodunuz: ${code}\n\nBu kod 5 dakika süreyle geçerlidir.`,
       html: `<div style="font-family:Inter,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#f4f8fe;border:1px solid #d8e5f6;border-radius:14px;color:#0f172a">
         <div style="background:#ffffff;padding:20px;border-radius:12px;border:1px solid #d8e5f6">
-          <h2 style="margin:0 0 10px;color:#2563eb;font-size:18px">axamaz Hesap Doğrulama</h2>
+          <h2 style="margin:0 0 10px;color:#2563eb;font-size:18px">aksatmaz Hesap Doğrulama</h2>
           <p style="margin:0 0 14px;font-size:14px;color:#334155"><strong>${businessName}</strong> kaydınızı tamamlamak için doğrulama kodunuz:</p>
           <div style="padding:14px;text-align:center;font-size:26px;font-weight:800;letter-spacing:6px;background:#eff6ff;color:#1d4ed8;border:1px solid #93c5fd;border-radius:10px">${code}</div>
           <p style="margin:14px 0 0;font-size:12px;color:#64748b">Bu kod 5 dakika süreyle geçerlidir.</p>
@@ -310,7 +310,7 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
         password: netgsmPass,
         senderId: netgsmHeader,
         phone: normalizedPhone,
-        message: `axamaz doğrulama kodunuz: ${code}`,
+        message: `aksatmaz doğrulama kodunuz: ${code}`,
       })
       if (smsResult.success) {
         deliveryChannel = 'sms'
@@ -551,7 +551,7 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
 
         const clinicId = clinic!.id
 
-        let generatedHostname = `${slugBase}-${randomBytes(3).toString('hex')}.axamaz.com`
+        let generatedHostname = `${slugBase}-${randomBytes(3).toString('hex')}.aksatmaz.com`
         for (let attempt = 0; attempt < 5; attempt++) {
           const [dup] = await tx
             .select({ id: clinicDomains.id })
@@ -559,7 +559,7 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
             .where(eq(clinicDomains.hostname, generatedHostname))
             .limit(1)
           if (!dup) break
-          generatedHostname = `${slugBase}-${randomBytes(4).toString('hex')}.axamaz.com`
+          generatedHostname = `${slugBase}-${randomBytes(4).toString('hex')}.aksatmaz.com`
         }
 
         await tx.insert(clinicDomains).values({

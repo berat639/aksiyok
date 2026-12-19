@@ -4,40 +4,40 @@ import { hasMatchingRequestOrigin, isPlatformAdminHostname } from './access'
 import { hostnameFromRequest } from '../tenancy/hostname'
 
 describe('platform admin hostname access', () => {
-  const configured = 'axamaz.com, platform-staging.axamaz.com'
+  const configured = 'aksatmaz.com, platform-staging.aksatmaz.com'
 
   test('accepts only configured, normalized hostnames', () => {
-    expect(isPlatformAdminHostname('axamaz.com', configured)).toBe(true)
-    expect(isPlatformAdminHostname('AXAMAZ.COM:443', configured)).toBe(true)
-    expect(isPlatformAdminHostname('https://platform-staging.axamaz.com/', configured)).toBe(true)
+    expect(isPlatformAdminHostname('aksatmaz.com', configured)).toBe(true)
+    expect(isPlatformAdminHostname('AKSATMAZ.COM:443', configured)).toBe(true)
+    expect(isPlatformAdminHostname('https://platform-staging.aksatmaz.com/', configured)).toBe(true)
   })
 
   test('rejects suffix tricks and unconfigured hosts', () => {
-    expect(isPlatformAdminHostname('axamaz.com.attacker.test', configured)).toBe(false)
-    expect(isPlatformAdminHostname('fakeaxamaz.com', configured)).toBe(false)
+    expect(isPlatformAdminHostname('aksatmaz.com.attacker.test', configured)).toBe(false)
+    expect(isPlatformAdminHostname('fakeaksatmaz.com', configured)).toBe(false)
     expect(isPlatformAdminHostname('otherdomain.com', configured)).toBe(false)
   })
 
   test('fails closed when configuration is missing', () => {
-    expect(isPlatformAdminHostname('axamaz.com', '')).toBe(false)
+    expect(isPlatformAdminHostname('aksatmaz.com', '')).toBe(false)
     expect(isPlatformAdminHostname('', configured)).toBe(false)
   })
 
   test('accepts only a matching browser origin when one is present', () => {
     expect(hasMatchingRequestOrigin(new Request('http://server/api/platform/clinics', { headers: {
-      host: 'server', 'x-forwarded-host': 'axamaz.com', origin: 'https://axamaz.com',
+      host: 'server', 'x-forwarded-host': 'aksatmaz.com', origin: 'https://aksatmaz.com',
     } }))).toBe(true)
     expect(hasMatchingRequestOrigin(new Request('http://server/api/platform/clinics', { headers: {
-      host: 'server', 'x-forwarded-host': 'axamaz.com', origin: 'https://other-tenant.example.com',
+      host: 'server', 'x-forwarded-host': 'aksatmaz.com', origin: 'https://other-tenant.example.com',
     } }))).toBe(false)
   })
 
   test('uses a signed public hostname across the reverse proxy hop', () => {
     const secret = 'proxy-test-secret'
-    const hostname = 'axamaz.com'
+    const hostname = 'aksatmaz.com'
     const signature = createHmac('sha256', secret).update(hostname).digest('hex')
     const request = new Request('http://server/api/auth/me', { headers: {
-      'x-forwarded-host': 'api.axamaz.com',
+      'x-forwarded-host': 'api.aksatmaz.com',
       'x-voiceai-public-host': hostname,
       'x-voiceai-public-host-signature': signature,
     } })
@@ -45,6 +45,6 @@ describe('platform admin hostname access', () => {
     expect(hostnameFromRequest(new Request(request.url, { headers: {
       ...Object.fromEntries(request.headers),
       'x-voiceai-public-host-signature': 'invalid',
-    } }), secret)).toBe('api.axamaz.com')
+    } }), secret)).toBe('api.aksatmaz.com')
   })
 })

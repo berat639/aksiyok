@@ -72,10 +72,10 @@ const BUILTIN_SHARED_APP_HOSTS = new Set<string>([
   'localhost',
   '127.0.0.1',
   '::1',
-  'axamaz.com',
-  'www.axamaz.com',
-  'app.axamaz.com',
-  'panel.axamaz.com',
+  'aksatmaz.com',
+  'www.aksatmaz.com',
+  'app.aksatmaz.com',
+  'panel.aksatmaz.com',
 ])
 
 export function isLocalHostname(hostname: string): boolean {
@@ -114,7 +114,7 @@ export async function getTenantByClinicId(
       clinicId: cached.value.clinicId,
       isActive: cached.value.isActive,
       businessTemplate: cached.value.businessTemplate,
-      hostname: normalizeHostname(fallbackHostname) || cached.value.primaryHostname || 'axamaz.com',
+      hostname: normalizeHostname(fallbackHostname) || cached.value.primaryHostname || 'aksatmaz.com',
     }
   }
 
@@ -148,7 +148,7 @@ export async function getTenantByClinicId(
       clinicId: base.clinicId,
       isActive: base.isActive,
       businessTemplate: base.businessTemplate,
-      hostname: normalizeHostname(fallbackHostname) || base.primaryHostname || 'axamaz.com',
+      hostname: normalizeHostname(fallbackHostname) || base.primaryHostname || 'aksatmaz.com',
     }
   } catch {
     await ensureBusinessTemplateColumnOnce()
@@ -162,7 +162,7 @@ export async function getTenantByClinicId(
       clinicId: row.clinicId,
       isActive: row.isActive,
       businessTemplate: 'general',
-      hostname: normalizeHostname(fallbackHostname) || 'axamaz.com',
+      hostname: normalizeHostname(fallbackHostname) || 'aksatmaz.com',
     }
   }
 }
@@ -251,7 +251,7 @@ export function currentTenant(): TenantContext | null {
   return request ? (requestTenants.get(request) ?? null) : null
 }
 
-const activeCorsHostnames = new Set<string>(['axamaz.com', 'www.axamaz.com', 'localhost', '127.0.0.1'])
+const activeCorsHostnames = new Set<string>(['aksatmaz.com', 'www.aksatmaz.com', 'localhost', '127.0.0.1'])
 let corsRefreshTimerStarted = false
 
 export function registerAllowedTenantHostname(hostname: string | null | undefined): void {
@@ -266,7 +266,7 @@ export async function refreshAllowedTenantHostnames(): Promise<void> {
       .from(clinicDomains)
       .innerJoin(clinics, eq(clinicDomains.clinicId, clinics.id))
       .where(and(eq(clinicDomains.isActive, true), eq(clinics.isActive, true)))
-    const next = new Set<string>(['axamaz.com', 'www.axamaz.com', 'localhost', '127.0.0.1'])
+    const next = new Set<string>(['aksatmaz.com', 'www.aksatmaz.com', 'localhost', '127.0.0.1'])
     for (const r of rows) {
       const n = normalizeHostname(r.hostname)
       if (n) next.add(n)
@@ -291,7 +291,7 @@ export function startTenantCorsHostSync(): void {
 export function isAllowedTenantCorsHostname(hostname: string | null | undefined): boolean {
   const n = normalizeHostname(hostname)
   if (!n) return false
-  if (n === 'axamaz.com' || n.endsWith('.axamaz.com')) return true
+  if (n === 'aksatmaz.com' || n.endsWith('.aksatmaz.com')) return true
   if (isSharedAppHostname(n)) return true
   return activeCorsHostnames.has(n)
 }

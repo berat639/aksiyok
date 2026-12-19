@@ -351,7 +351,7 @@ export const billingPlugin = new Elysia({ prefix: '/api/billing' })
 
     const ip = requestIp(request)
     const userAgent = request.headers.get('user-agent') || null
-    const conversationId = `axamaz_${user.clinicId.replace(/-/g, '').slice(0, 8)}_${Date.now()}_${randomBytes(3).toString('hex')}`
+    const conversationId = `aksatmaz_${user.clinicId.replace(/-/g, '').slice(0, 8)}_${Date.now()}_${randomBytes(3).toString('hex')}`
     const configured = isIyzicoConfigured()
 
     const consentsSnapshot = {

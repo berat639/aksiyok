@@ -145,7 +145,7 @@ export async function ensureClinicInheritedIntegrations(id: string) {
         1,
         ${`inherited-${id}-${service}`},
         'delivery',
-        ${service === 'smtp' ? String(cloned.fromAddress || cloned.username || 'app@axamaz.com') : '+905000000000'},
+        ${service === 'smtp' ? String(cloned.fromAddress || cloned.username || 'app@aksatmaz.com') : '+905000000000'},
         'confirmed',
         'Platform varsayılan kurumsal bağlantı ayarları otomatik tanımlandı',
         now(),

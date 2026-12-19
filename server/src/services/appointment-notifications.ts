@@ -174,13 +174,13 @@ async function resolveClinicHostname(clinicId: string): Promise<string> {
       desc(clinicDomains.isPrimary),
     )
     .limit(1)
-  const defaultHost = (process.env.DEFAULT_TENANT_HOSTS || process.env.DEFAULT_CLINIC_HOSTS || 'axamaz.com').split(',')[0]?.trim() || 'axamaz.com'
+  const defaultHost = (process.env.DEFAULT_TENANT_HOSTS || process.env.DEFAULT_CLINIC_HOSTS || 'aksatmaz.com').split(',')[0]?.trim() || 'aksatmaz.com'
   const host = rows[0]?.hostname || defaultHost
   return host
 }
 
 function buildAppointmentLink(hostname: string, token: string): string {
-  const cleanHost = hostname.toLowerCase().replace(/^https?:\/\//, '').split('/')[0] || 'axamaz.com'
+  const cleanHost = hostname.toLowerCase().replace(/^https?:\/\//, '').split('/')[0] || 'aksatmaz.com'
   const protocol = cleanHost.startsWith('localhost') || cleanHost.startsWith('127.0.0.1') ? 'http' : 'https'
   return `${protocol}://${cleanHost}/appointment/${token}`
 }

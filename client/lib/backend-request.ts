@@ -6,7 +6,7 @@ function backendBaseUrls(): string[] {
     process.env.NEXT_PUBLIC_BACKEND_URL,
     ...(isDev ? ['http://localhost:3001'] : []),
     'http://voiceai-server:3001',
-    'https://api.axamaz.com',
+    'https://api.aksatmaz.com',
     'http://server:3001',
     'http://localhost:3001',
   ].filter((url): url is string => typeof url === 'string' && url.length > 0 && !url.includes('undefined'))

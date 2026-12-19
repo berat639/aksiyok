@@ -1364,7 +1364,7 @@ async function runMigrations() {
     ON CONFLICT (clinic_id, key) DO NOTHING
   `
 
-  const configuredHosts = new Set<string>(['axamaz.com', 'localhost', '127.0.0.1'])
+  const configuredHosts = new Set<string>(['aksatmaz.com', 'localhost', '127.0.0.1'])
   const rawHosts = [process.env.DEFAULT_TENANT_HOSTS, process.env.DEFAULT_CLINIC_HOSTS]
     .filter(Boolean)
     .join(',')

@@ -153,7 +153,7 @@ async function callIyzico<T>(uriPath: string, payload: Record<string, unknown>):
       'Content-Type': 'application/json',
       Authorization: authorization,
       'x-iyzi-rnd': randomKey,
-      'x-iyzi-client-version': 'axamaz-iyzipay-v2',
+      'x-iyzi-client-version': 'aksatmaz-iyzipay-v2',
     },
     body: bodyJson,
     signal: AbortSignal.timeout(15_000),
@@ -214,8 +214,8 @@ export async function initializeCheckoutForm(
     },
     basketItems: [
       {
-        id: 'AXAMAZ-PRO-MONTHLY',
-        name: 'axamaz Pro Bulut Isletme Yonetim Yazilimi (Aylik Abonelik - KDV Dahil)',
+        id: 'AKSATMAZ-PRO-MONTHLY',
+        name: 'aksatmaz Pro Bulut Isletme Yonetim Yazilimi (Aylik Abonelik - KDV Dahil)',
         category1: 'Bulut Yazilim (SaaS)',
         itemType: 'VIRTUAL',
         price: '8400.00',

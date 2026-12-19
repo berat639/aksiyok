@@ -31,10 +31,10 @@ const BUILTIN_SHARED_APP_HOSTS = new Set<string>([
   'localhost',
   '127.0.0.1',
   '::1',
-  'axamaz.com',
-  'www.axamaz.com',
-  'app.axamaz.com',
-  'panel.axamaz.com',
+  'aksatmaz.com',
+  'www.aksatmaz.com',
+  'app.aksatmaz.com',
+  'panel.aksatmaz.com',
 ])
 
 export function isSharedAppHostname(

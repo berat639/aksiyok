@@ -2175,7 +2175,7 @@ function WhatsAppLocationAddressPicker({
         <input
           value={(nodeData.locationTitle as string) || ''}
           onChange={e => updateSelectedNode({ locationTitle: e.target.value })}
-          placeholder="Örn: Axamaz İşletme Merkezi"
+          placeholder="Örn: Aksatmaz İşletme Merkezi"
           style={inputStyle}
         />
       </div>

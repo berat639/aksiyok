@@ -100,7 +100,7 @@ describe.skipIf(!hasDatabase)('flow-builder-ai kanal bazlı sohbet ve akış izo
     clinicId = created.id
 
     await runWithTenantContext(
-      { clinicId, hostname: `${slug}.axamaz.com`, isActive: true, businessTemplate: 'general' },
+      { clinicId, hostname: `${slug}.aksatmaz.com`, isActive: true, businessTemplate: 'general' },
       async () => {
         const tbl = await createDynamicTable({
           name: 'Portföy İlanları',
@@ -125,7 +125,7 @@ describe.skipIf(!hasDatabase)('flow-builder-ai kanal bazlı sohbet ve akış izo
 
   test('her asistan kanalı (inbound / whatsapp / web / outbound) ayrı akış ve sohbet geçmişi tutar', async () => {
     await runWithTenantContext(
-      { clinicId, hostname: 'flow-ai.axamaz.com', isActive: true, businessTemplate: 'general' },
+      { clinicId, hostname: 'flow-ai.aksatmaz.com', isActive: true, businessTemplate: 'general' },
       async () => {
         // 1. Gelen Arama (inbound) için akış kur
         const inboundTurn = await runFlowBuilderChatTurn(

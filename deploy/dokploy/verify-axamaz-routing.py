@@ -27,7 +27,7 @@ production = json.loads(run(
     str(root / "deploy/dokploy/axamaz.compose.yml"), "config", "--format", "json", env=env,
 ))
 routers = {
-    "marketing": {"rule": "Host(`axamaz.com`)", "priority": 1, "service": "marketing", "entryPoints": ["test"]},
+    "marketing": {"rule": "Host(`aksatmaz.com`)", "priority": 1, "service": "marketing", "entryPoints": ["test"]},
 }
 for service, router in (("axamaz-panel", "axamaz-panel"), ("axamaz-api", "axamaz-ws")):
     labels = production["services"][service]["labels"]
@@ -78,7 +78,7 @@ for (const [port, service] of [[3001,"api"],[3002,"panel"],[3003,"marketing"]]) 
         base = f"http://{address}"
         for attempt in range(60):
             try:
-                with urlopen(Request(base + "/", headers={"Host": "axamaz.com"}), timeout=2) as response:
+                with urlopen(Request(base + "/", headers={"Host": "aksatmaz.com"}), timeout=2) as response:
                     if json.load(response)["service"] == "marketing":
                         break
             except (URLError, ConnectionError, json.JSONDecodeError):
@@ -88,7 +88,7 @@ for (const [port, service] of [[3001,"api"],[3002,"panel"],[3003,"marketing"]]) 
         count = 0
         for expected, paths in cases.items():
             for target in paths:
-                with urlopen(Request(base + target, headers={"Host": "axamaz.com"}), timeout=5) as response:
+                with urlopen(Request(base + target, headers={"Host": "aksatmaz.com"}), timeout=5) as response:
                     actual = json.load(response)
                 assert actual["service"] == expected, (target, expected, actual)
                 assert actual["path"] == target.split("?", 1)[0], ("Path changed", target, actual)
@@ -98,6 +98,6 @@ for (const [port, service] of [[3001,"api"],[3002,"panel"],[3003,"marketing"]]) 
             raise AssertionError("Panel routing accepted an unrelated host")
         except HTTPError as error:
             assert error.code == 404, error.code
-        print(f"PASS: {count} paths kept on axamaz.com with correct services and unchanged paths; unrelated host rejected.")
+        print(f"PASS: {count} paths kept on aksatmaz.com with correct services and unchanged paths; unrelated host rejected.")
     finally:
         subprocess.run([*command, "down", "--remove-orphans"], check=True)

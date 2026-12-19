@@ -19,7 +19,7 @@ export function isPlatformAdminRequest(request: Request): boolean {
   const hostname = hostnameFromRequest(request)
   if (isPlatformAdminHostname(hostname)) return true
   if (!process.env.PLATFORM_ADMIN_HOSTS?.trim()) {
-    if (hostname === 'axamaz.com' || hostname === 'www.axamaz.com') return true
+    if (hostname === 'aksatmaz.com' || hostname === 'www.aksatmaz.com') return true
     if (process.env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1', '::1'].includes(hostname)) {
       return true
     }

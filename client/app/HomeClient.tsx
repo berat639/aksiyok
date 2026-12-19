@@ -211,7 +211,7 @@ export default function Home() {
       .then((config: SessionConfig) => {
         setSessionConfig(config)
         if (config.branding?.title) {
-          document.title = `Aksamaz — ${config.branding.title}`
+          document.title = `Aksatmaz — ${config.branding.title}`
         }
       })
       .catch(() => {})

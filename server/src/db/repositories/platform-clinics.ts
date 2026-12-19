@@ -86,7 +86,7 @@ function validateHostname(value: string): string {
     throw new ClinicProvisioningError('Geçerli bir alan adı (hostname) değeri girin.')
   }
   if (isLocalHostname(hostname)) {
-    throw new ClinicProvisioningError('Yeni işletme için localhost yerine ornek.axamaz.com veya firma-a.localhost gibi ayrı bir hostname kullanın.')
+    throw new ClinicProvisioningError('Yeni işletme için localhost yerine ornek.aksatmaz.com veya firma-a.localhost gibi ayrı bir hostname kullanın.')
   }
 
   const labels = hostname.split('.')

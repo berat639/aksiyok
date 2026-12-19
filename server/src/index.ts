@@ -154,9 +154,9 @@ const defaultCorsOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',
   'http://localhost:3002',
-  'https://axamaz.com',
-  'http://axamaz.com',
-  'https://www.axamaz.com',
+  'https://aksatmaz.com',
+  'http://aksatmaz.com',
+  'https://www.aksatmaz.com',
 ]
 const corsFromEnv = process.env.CORS_ORIGIN?.split(/[\s,]+/).map(s => s.trim()).filter(Boolean) ?? []
 const corsOrigins = new Set<string>([...defaultCorsOrigins, ...corsFromEnv])
@@ -182,7 +182,7 @@ function isAllowedCorsOrigin(request: Request): boolean {
     const hostname = normalizeHostname(parsed.hostname)
     if (!hostname) return false
     if (corsEnvHostnames.has(hostname)) return true
-    if (hostname === 'axamaz.com' || hostname.endsWith('.axamaz.com')) {
+    if (hostname === 'aksatmaz.com' || hostname.endsWith('.aksatmaz.com')) {
       return parsed.protocol === 'https:' || process.env.NODE_ENV !== 'production'
     }
     return isAllowedTenantCorsHostname(hostname)
@@ -1618,7 +1618,7 @@ const app = new Elysia()
       if (countryFilter) params.set('countrycodes', 'tr')
       const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
         headers: {
-          'User-Agent': 'VoiceAIBusinessPlatform/1.0 (contact@axamaz.com)',
+          'User-Agent': 'VoiceAIBusinessPlatform/1.0 (contact@aksatmaz.com)',
           'Accept-Language': 'tr-TR,tr;q=0.9',
         },
       })

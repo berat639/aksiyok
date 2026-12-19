@@ -1058,7 +1058,7 @@ export default function KlinikPersonelTab() {
                   </label>
                   <input
                     type="email"
-                    placeholder="ornek@axamaz.com"
+                    placeholder="ornek@aksatmaz.com"
                     value={inviteForm.email}
                     onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
                     required

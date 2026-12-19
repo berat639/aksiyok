@@ -22,8 +22,8 @@ export async function sendSmtpMailWithFallback(c: Config, mailOptions: nodemaile
     { host: baseHost, port: basePort === 465 ? 587 : 465, secure: basePort === 465 ? 'tls' : 'ssl' },
   ]
   if (
-    baseHost.toLowerCase() === 'mail.axamaz.com' ||
-    baseHost.toLowerCase().endsWith('.axamaz.com') ||
+    baseHost.toLowerCase() === 'mail.aksatmaz.com' ||
+    baseHost.toLowerCase().endsWith('.aksatmaz.com') ||
     baseHost.toLowerCase() === 'mail.thinpine.com' ||
     baseHost.toLowerCase().endsWith('.thinpine.com')
   ) {
