@@ -137,7 +137,8 @@ dig +short AAAA klinik.example.com
 ### Aksatmaz: Cloudflare ile tekil işletme adresleri
 
 Bu bölüm yalnızca [`axamaz.compose.yml`](../deploy/dokploy/axamaz.compose.yml) dağıtımı içindir.
-Ana sitedeki `/` pazarlama hizmetinde kalır. İşletmenin `/` ve `/login` istekleri panel hizmetine,
+Ana sitedeki `/` pazarlama hizmetinde kalır; `/isletme/<ad>` ve `/isletme/<ad>/login`
+yolları panel hizmetine yönlendirilir. İşletmenin kendi alan adındaki `/` ve `/login` istekleri panel hizmetine,
 `/ws` istekleri API'ye gider. Her işletme için ayrı A kaydı ve ayrı Let's Encrypt sertifikası kullanılır.
 Joker DNS kaydı veya sertifika kullanılmaz. Yeni ücretsiz Cloudflare bölgeleri toplam 200 DNS kaydıyla
 sınırlıdır; e-posta ve diğer kayıtlar da bu kotayı kullanır. Let's Encrypt varsayılan olarak kayıtlı alan
@@ -168,9 +169,13 @@ adı başına 7 günde 50 yeni sertifikaya izin verir. Bu sınırlara ulaşıld�
    HTTPS sürümüne yönlendirilir.
    `journalctl -u axamaz-dns.service` ve Traefik günlüklerinden sonuçları izleyin.
 5. Önce var olan bir işletmeyle HTTPS ve yönlendirmeyi sınayın, ardından yeni kayıt akışını devreye alın.
-   İstemci hedefin HTTPS üzerinden aynı işletmeyi döndürmesini bekler; iki dakika sonra yeniden deneme sunar.
-   Tek kullanımlık kayıt geçişi 10 dakika geçerlidir. Süre geçerse hesabı yeniden açmayın; işletmenin
-   `/login` adresini kullanın. Google için merkezi `https://aksatmaz.com/api/auth/google/callback` kaydı korunur.
+   Alt alan adı hazırlanana kadar asistan `https://aksatmaz.com/isletme/<ad>`, panel girişi
+   `https://aksatmaz.com/isletme/<ad>/login` üzerinden kullanılabilir; bu yollar sonrasında da çalışır.
+   Panel, DNS ve HTTPS hazır olduktan sonra adresi cihazdan da doğrular. Önceki olumsuz DNS yanıtı
+   cihazda önbelleğe alınmışsa butonun etkinleşmesi gecikebilir; DNS ayarlarının değiştirilmesi gerekmez.
+   Backend konteynerinin yetkili DNS sunucularına DNS ve işletme adreslerine HTTPS erişimi olmalıdır.
+   Tek kullanımlık kayıt geçişi 10 dakika geçerlidir; süre dolarsa alternatif giriş adresini kullanın.
+   Google için mevcut yapılandırılmış callback adresini ve sağlayıcı kaydını koruyun.
    Yerelde `http://isletmeadi.localhost:3000` kullanılabilir.
 
 Geri dönüşte zamanlayıcıyı durdurun ve yedeklenen DNS kayıtlarını doğrulayın. Üretilen tek Traefik

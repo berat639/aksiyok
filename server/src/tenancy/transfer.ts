@@ -26,21 +26,28 @@ export function newPanelTransfer(
   }
 }
 
-export async function exchangePanelTransfer(request: Request, code: string, googleState?: string) {
+export async function exchangePanelTransfer(
+  request: Request, code: string, googleState?: string, fallbackTarget?: string, fallbackChannel?: 'google',
+) {
   const host = hostnameFromRequest(request)
   const rawOrigin = request.headers.get('origin')
   if (!rawOrigin || !URL.canParse(rawOrigin) || !/^[\w-]{43}$/.test(code)) return null
   const origin = new URL(rawOrigin)
   if (process.env.NODE_ENV === 'production' && origin.protocol !== 'https:') return null
-  const google = origin.hostname === host
+  const fallback = Boolean(fallbackTarget && isSharedAppHostname(host) && origin.hostname === host)
+  const target = fallback ? fallbackTarget! : host
+  if (fallbackTarget && !fallback) return null
+  if (fallback && !(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.aksatmaz\.com$/.test(target)
+    || (process.env.NODE_ENV !== 'production' && /^[a-z0-9]+\.localhost$/.test(target)))) return null
+  const google = fallback ? fallbackChannel === 'google' : origin.hostname === host
   const proof = google ? googleState : origin.hostname
   if (!proof || (!google && !isSharedAppHostname(proof))) return null
-  const tenant = await findTenantByHostname(host)
-  if (!tenant || tenant.isActive === false || isSharedAppHostname(host)) return null
+  const tenant = await findTenantByHostname(target)
+  if (!tenant || tenant.isActive === false || isSharedAppHostname(target)) return null
 
   // Match the destination, browser proof and expiry in the same atomic consume.
   const [used] = await db.update(authOtpChallenges).set({ consumedAt: new Date() }).where(and(
-    eq(authOtpChallenges.target, host),
+    eq(authOtpChallenges.target, target),
     eq(authOtpChallenges.channel, google ? 'google' : 'signup'),
     eq(authOtpChallenges.purpose, 'panel_transfer'),
     eq(authOtpChallenges.codeHash, digest(code, proof)),

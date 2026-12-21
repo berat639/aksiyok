@@ -58,8 +58,6 @@ function KayitContent() {
   const [customLabel, setCustomLabel] = useState<string | null>(null)
   const label = customLabel ?? businessLabel(businessName)
   const check = useAddressCheck(step === 'form' && plan !== 'kurumsal' ? label : '')
-  const [pending, setPending] = useState<{ origin: string; code: string; clinicId: string; expires: number }>()
-  const [attempt, setAttempt] = useState(0)
   const [phoneNational, setPhoneNational] = useState('')
   const [email, setEmail] = useState(searchParams.get('email') || '')
   const [password, setPassword] = useState('')
@@ -86,38 +84,6 @@ function KayitContent() {
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!pending) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout>
-    const deadline = Math.min(Date.now() + 120_000, pending.expires)
-    async function waitForAddress(target: NonNullable<typeof pending>) {
-      if (Date.now() >= deadline) {
-        setError('Hesabınız oluşturuldu ancak adresiniz henüz hazır değil. Yeniden kontrol edebilirsiniz.')
-        return
-      }
-      try {
-        const response = await fetch(`${target.origin}/api/public/address`, {
-          credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
-        })
-        const address = response.ok ? await response.json() : null
-        if (address?.clinicId === target.clinicId && address.hostname === new URL(target.origin).hostname) {
-          if (!stopped) submitPanelTransfer(target.origin, target.code)
-          return
-        }
-      } catch (err) {
-        // DNS and HTTPS may not be reachable yet. Only retry until the visible timeout.
-        if (!(err instanceof TypeError || err instanceof DOMException)) {
-          if (!stopped) setError('İşletme adresi doğrulanamadı.')
-          return
-        }
-      }
-      if (!stopped) timer = setTimeout(() => waitForAddress(target), 4000)
-    }
-    void waitForAddress(pending)
-    return () => { stopped = true; clearTimeout(timer) }
-  }, [pending, attempt])
 
   useEffect(() => {
     if (errorParam === 'google_yapilandirilmamis') {
@@ -232,8 +198,7 @@ function KayitContent() {
         setError('Kaydınız tamamlandı ancak adresiniz doğrulanamadı. Lütfen giriş yapın.')
         return
       }
-      const origin = local ? `http://${data.hostname}:${window.location.port}` : `https://${data.hostname}`
-      setPending({ origin, clinicId: data.clinicId, code: data.transferCode, expires: Date.now() + 590_000 })
+      submitPanelTransfer(window.location.origin, data.transferCode, data.hostname)
     } catch {
       setError('Doğrulama sırasında bağlantı hatası oluştu.')
     } finally {
@@ -355,19 +320,7 @@ function KayitContent() {
         )}
 
         {/* KURUMSAL FLOW */}
-        {pending ? (
-          <div className={depth.subcard} style={{ display: 'grid', gap: 10, overflowWrap: 'anywhere' }} role="status">
-            <strong>{pending.origin}</strong>
-            {!error ? 'Adresiniz hazırlanıyor. Hazır olduğunda paneliniz otomatik açılacak.' : (
-              <>
-                {Date.now() < pending.expires && (
-                  <button type="button" className={depth.btn} onClick={() => { setError(''); setAttempt(n => n + 1) }}>Yeniden kontrol et</button>
-                )}
-                <a className={depth.btn} href={`${pending.origin}/login`}>İşletme adresimden giriş yap</a>
-              </>
-            )}
-          </div>
-        ) : plan === 'kurumsal' ? (
+        {plan === 'kurumsal' ? (
           leadSubmitted ? (
             <div
               className={depth.subcard}

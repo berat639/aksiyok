@@ -17,6 +17,7 @@ import {
   type TurnAnalysisResult,
   type TurnDetectionMode,
 } from './turn-detector'
+import { assistantApiPath } from './assistant-api-path'
 
 export function hasSpokenFarewell(text: string, customCloseMessage?: string): boolean {
   const raw = String(text || '').trim()
@@ -118,7 +119,7 @@ async function handleToolCall(
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (token) headers['x-flow-session-key'] = token
-      const res = await fetch(path, {
+      const res = await fetch(assistantApiPath(path), {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -138,7 +139,7 @@ async function handleToolCall(
       if (legacyCollectedFields) Object.assign(legacyCollectedFields, mergedFields)
       let result: Record<string, unknown>
       try {
-        const response = await fetch(`/api/flow-sessions/${flowSession.id}/events`, {
+        const response = await fetch(assistantApiPath(`/api/flow-sessions/${flowSession.id}/events`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-flow-session-key': flowSession.token },
           body: JSON.stringify({
@@ -156,7 +157,7 @@ async function handleToolCall(
     case 'randevuOlustur': {
       if (!flowSession) return post('/api/tools/create-appointment', { ...(legacyCollectedFields || {}), ...args })
       try {
-        const response = await fetch(`/api/flow-sessions/${flowSession.id}/actions`, {
+        const response = await fetch(assistantApiPath(`/api/flow-sessions/${flowSession.id}/actions`), {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'x-flow-session-key': flowSession.token },
           body: JSON.stringify({ name, args }),
         })
@@ -166,7 +167,7 @@ async function handleToolCall(
     case 'hastaNotKaydet': {
       if (flowSession) {
         try {
-          const response = await fetch(`/api/flow-sessions/${flowSession.id}/actions`, {
+          const response = await fetch(assistantApiPath(`/api/flow-sessions/${flowSession.id}/actions`), {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-flow-session-key': flowSession.token },
             body: JSON.stringify({ name, args }),
           })
@@ -181,7 +182,7 @@ async function handleToolCall(
       if (legacyCollectedFields) Object.assign(legacyCollectedFields, extraArgs, rawNested)
       if (flowSession) {
         try {
-          const response = await fetch(`/api/flow-sessions/${flowSession.id}/actions`, {
+          const response = await fetch(assistantApiPath(`/api/flow-sessions/${flowSession.id}/actions`), {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'x-flow-session-key': flowSession.token },
             body: JSON.stringify({ name, args }),
           })
@@ -211,7 +212,7 @@ async function handleToolCall(
         }
         if (flowSession) {
           try {
-            const evRes = await fetch(`/api/flow-sessions/${flowSession.id}/events`, {
+            const evRes = await fetch(assistantApiPath(`/api/flow-sessions/${flowSession.id}/events`), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'x-flow-session-key': flowSession.token },
               body: JSON.stringify({
@@ -243,7 +244,7 @@ async function handleToolCall(
     case 'cagriySonlandir': {
       if (flowSession) {
         try {
-          const response = await fetch(`/api/flow-sessions/${flowSession.id}/actions`, {
+          const response = await fetch(assistantApiPath(`/api/flow-sessions/${flowSession.id}/actions`), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-flow-session-key': flowSession.token },
             body: JSON.stringify({ name, args }),
@@ -498,7 +499,7 @@ export class AiLiveSession {
     if (!config || !this._isConnected || this._sendGuard) return
 
     try {
-      const res = await fetch('/api/web-assistant/chat', {
+      const res = await fetch(assistantApiPath('/api/web-assistant/chat'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -644,7 +645,7 @@ export class AiLiveSession {
     if (this.flowSession) {
       const { id, token } = this.flowSession
       this.flowSession = undefined
-      void fetch(`/api/flow-sessions/${id}`, { method: 'DELETE', headers: { 'x-flow-session-key': token } })
+      void fetch(assistantApiPath(`/api/flow-sessions/${id}`), { method: 'DELETE', headers: { 'x-flow-session-key': token } })
     }
   }
 

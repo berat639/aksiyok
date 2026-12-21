@@ -1,13 +1,14 @@
 import { Elysia } from 'elysia'
 import { randomUUID } from 'crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq } from 'drizzle-orm'
 import { db } from '../db/client'
-import { clinicMemberships, clinics } from '../db/schema'
+import { clinicDomains, clinicMemberships, clinics } from '../db/schema'
 import { getUserByEmail, createSession, deleteSessionByJti, updateUser } from '../db/repositories/users'
 import { signToken, authenticateRequest } from '../middleware/auth'
 import { ensurePlatformAdminMembership, getActiveMembership } from '../db/repositories/tenancy'
 import {
   currentTenant,
+  findTenantByHostname,
   getTenantByClinicId,
   hostnameFromRequest,
   isSharedAppHostname,
@@ -17,13 +18,33 @@ import {
 import { canManagePlatform } from '../platform/access'
 import { getClinicEntitlements } from '../services/subscriptions'
 import { exchangePanelTransfer } from '../tenancy/transfer'
+import { isBusinessAddressReady } from '../tenancy/address-readiness'
 
 export const authPlugin = new Elysia({ prefix: '/api/auth' })
 
+  .get('/business-address', async ({ cookie, request, set }) => {
+    set.headers['cache-control'] = 'no-store'
+    const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
+    if (!user) {
+      set.status = 401
+      return { error: 'Oturumunuz bulunamadı.' }
+    }
+    const domains = await db.select({ hostname: clinicDomains.hostname })
+      .from(clinicDomains)
+      .where(and(eq(clinicDomains.clinicId, user.clinicId), eq(clinicDomains.isActive, true)))
+      .orderBy(desc(clinicDomains.isPrimary), asc(clinicDomains.createdAt))
+    const hostname = domains.map(domain => domain.hostname).find(host =>
+      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.aksatmaz\.com$/.test(host)
+      && !isSharedAppHostname(host))
+    if (!hostname) return { hostname: null, ready: false }
+    return { hostname, ready: await isBusinessAddressReady(hostname, user.clinicId) }
+  })
+
   .post('/transfer', async ({ body, cookie, request, set }) => {
-    const code = (body as { code?: unknown } | null)?.code
+    const { code, target, channel } = (body || {}) as { code?: unknown; target?: unknown; channel?: unknown }
     const transfer = typeof code === 'string'
-      ? await exchangePanelTransfer(request, code, cookie.google_login?.value as string | undefined)
+      ? await exchangePanelTransfer(request, code, cookie.google_login?.value as string | undefined,
+        typeof target === 'string' ? target : undefined, channel === 'google' ? 'google' : undefined)
       : null
     set.headers['cache-control'] = 'no-store'
     set.status = 303
@@ -39,10 +60,11 @@ export const authPlugin = new Elysia({ prefix: '/api/auth' })
   })
 
   .post('/login', async ({ body, set, cookie, request }) => {
-    const { email, password, clinicId: requestedClinicId } = body as {
+    const { email, password, clinicId, businessHostname } = body as {
       email: string
       password: string
       clinicId?: string
+      businessHostname?: string
     }
     if (!email || !password) { set.status = 400; return { error: 'Email ve şifre gerekli' } }
 
@@ -53,6 +75,19 @@ export const authPlugin = new Elysia({ prefix: '/api/auth' })
     if (!valid) { set.status = 401; return { error: 'Geçersiz kimlik bilgileri' } }
 
     const reqHost = hostnameFromRequest(request)
+    let requestedClinicId = clinicId
+    if (businessHostname) {
+      if (typeof businessHostname !== 'string' || !isSharedAppHostname(reqHost) || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.aksatmaz\.com$/.test(businessHostname)) {
+        set.status = 400
+        return { error: 'İşletme adresi geçersiz.' }
+      }
+      const requestedTenant = await findTenantByHostname(businessHostname)
+      if (!requestedTenant || requestedTenant.isActive === false || isSharedAppHostname(businessHostname)) {
+        set.status = 404
+        return { error: 'Bu adreste aktif bir işletme bulunamadı.' }
+      }
+      requestedClinicId = requestedTenant.clinicId
+    }
     let tenant = await resolveTenantFromRequest(request)
     let membership: { clinicId: string; userId: string; role: string; active: boolean } | null = null
 
@@ -120,6 +155,10 @@ export const authPlugin = new Elysia({ prefix: '/api/auth' })
         (user.isPlatformAdmin ? await ensurePlatformAdminMembership(user.id, tenant.clinicId) : null)
     }
 
+    if (businessHostname && !membership) {
+      set.status = 403
+      return { error: 'Bu işletme için erişim yetkiniz yok' }
+    }
     if (!tenant) {
       set.status = 404
       return { error: 'Bu alan adı için aktif işletme bulunamadı. İşletmeler platform panelinden oluşturulmalıdır.' }

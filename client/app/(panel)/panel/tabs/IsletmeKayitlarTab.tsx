@@ -29,6 +29,7 @@ import PersonelMesaiSection from './isletme/PersonelMesaiSection'
 import StokBakimSection from './isletme/StokBakimSection'
 import IsletmeOzetSection from './isletme/kpi/IsletmeOzetSection'
 import s from './isletme/isletme.module.css'
+import { BusinessAddressCard, type BusinessAddressStatus } from '../BusinessAddressStatus'
 
 export type IsletmeSection =
   | 'ozet'
@@ -117,6 +118,7 @@ export default function IsletmeKayitlarTab({
   access,
   onLocked,
   scope,
+  addressStatus,
 }: {
   section: IsletmeSection
   onSectionChange: (next: IsletmeSection) => void
@@ -124,6 +126,7 @@ export default function IsletmeKayitlarTab({
   onLocked: (featureTitle: string) => void
   /** localStorage kayıtlarını işletmeye göre ayırmak için (clinicId). */
   scope: string | null
+  addressStatus?: BusinessAddressStatus
 }) {
   const [profile, setProfile] = useState<BusinessProfile | null>(null)
   const [profileLoaded, setProfileLoaded] = useState(false)
@@ -245,7 +248,10 @@ export default function IsletmeKayitlarTab({
             ) : current.id === 'finans' ? (
               <PaymentsTab />
             ) : current.id === 'ayarlar' ? (
-              <IntegrationsTab apiPrefix="/api/yonetici/integrations" />
+              <>
+                {addressStatus && <BusinessAddressCard status={addressStatus} />}
+                <IntegrationsTab apiPrefix="/api/yonetici/integrations" />
+              </>
             ) : (
               <StokBakimSection />
             )}

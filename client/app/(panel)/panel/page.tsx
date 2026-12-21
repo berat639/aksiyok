@@ -17,6 +17,7 @@ import VipAssistantTab from './tabs/VipAssistantTab'
 import PlatformClinicsTab from './tabs/PlatformClinicsTab'
 import IsletmeKayitlarTab, { type IsletmeSection, type SectionAccess } from './tabs/IsletmeKayitlarTab'
 import GelenKayitlarTab from './tabs/GelenKayitlarTab'
+import { BusinessAddressNotification, useBusinessAddressStatus } from './BusinessAddressStatus'
 
 type Tab = 'isletme' | 'calendar' | 'patients' | 'incoming' | 'payments' | 'stok' | 'knowledge' | 'klinik' | 'integrations' | 'vip' | 'platform-clinics'
 
@@ -79,6 +80,7 @@ function resolveInitialPanelTab(allowed: Tab[], defaultTab: Tab, user: AuthUser 
 
 export default function YoneticiPage() {
   const { user, logout, refreshUser } = useAuth()
+  const addressStatus = useBusinessAddressStatus(user?.clinicId)
   const [tab, setTabState] = useState<Tab | null>(null)
   const [isletmeSection, setIsletmeSection] = useState<IsletmeSection>('ozet')
   const [allowedTabs, setAllowedTabs] = useState<Tab[] | null>(null)
@@ -297,6 +299,7 @@ export default function YoneticiPage() {
         </h1>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <span style={{ fontSize: '0.78rem', color: 'var(--foreground-3)', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.name}</span>
+          {user && <BusinessAddressNotification status={addressStatus} />}
           <ThemeToggle />
           <button onClick={logout} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: 'var(--foreground-3)' }}>Çıkış</button>
         </div>
@@ -407,6 +410,7 @@ export default function YoneticiPage() {
               access={isletmeAccess}
               onLocked={openLockedFeature}
               scope={user?.clinicId || null}
+              addressStatus={addressStatus}
             />
           )}
           {tab === 'calendar' && <CalendarTab onNavigateToClinicStaff={() => setTab('klinik')} />}

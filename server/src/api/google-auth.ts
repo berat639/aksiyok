@@ -152,7 +152,7 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
     const mode = q.mode === 'signup' ? 'signup' : 'login'
     const normalizedPlan = normalizePlanId(q.plan, 'demo')
     const plan: 'demo' | 'pro' = normalizedPlan === 'pro' ? 'pro' : 'demo'
-    const redirectAfter =
+    let redirectAfter =
       typeof q.redirect === 'string' && q.redirect.startsWith('/') && !q.redirect.startsWith('//')
         ? q.redirect
         : null
@@ -163,9 +163,22 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
     const expiresAt = new Date(Date.now() + 10 * 60_000)
 
     const originHost = hostnameFromRequest(request)
-    if (!isSharedAppHostname(originHost)) {
+    const business = q.business
+    if (business) {
+      if (mode !== 'login' || !isSharedAppHostname(originHost)
+        || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(business)) {
+        return redirect302(set, '/login?error=isletme_yetkisi_yok')
+      }
+      const businessHost = `${business}.aksatmaz.com`
+      const tenant = await findTenantByHostname(businessHost)
+      if (!tenant || tenant.isActive === false || isSharedAppHostname(businessHost)) {
+        return redirect302(set, '/login?error=isletme_yetkisi_yok')
+      }
+      redirectAfter = `/isletme/${business}/login`
+    }
+    if (!isSharedAppHostname(originHost) || business) {
       const tenant = await findTenantByHostname(originHost)
-      if (!tenant || tenant.isActive === false) return redirect302(set, '/login?error=isletme_yetkisi_yok')
+      if (!business && (!tenant || tenant.isActive === false)) return redirect302(set, '/login?error=isletme_yetkisi_yok')
       cookie.google_login.set({
         value: state, httpOnly: true, sameSite: 'lax', secure: isHttpsRequest(request), path: '/', maxAge: 660,
       })
@@ -288,8 +301,12 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
 
     const reqHost = storedState.originHost || hostnameFromRequest(request)
     const tenantLogin = !isSharedAppHostname(reqHost)
-    const hostTenant = await findTenantByHostname(reqHost)
-    if (tenantLogin && (!hostTenant || !existingUser || hostTenant.isActive === false)) {
+    const fallbackLabel = isSharedAppHostname(reqHost)
+      ? /^\/isletme\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/login$/.exec(storedState.redirectAfter || '')?.[1]
+      : undefined
+    const fallbackHost = fallbackLabel ? `${fallbackLabel}.aksatmaz.com` : undefined
+    const hostTenant = await findTenantByHostname(fallbackHost || reqHost)
+    if ((tenantLogin || fallbackHost) && (!hostTenant || !existingUser || hostTenant.isActive === false)) {
       return redirect302(set, '/login?error=isletme_yetkisi_yok')
     }
     if (existingUser) {
@@ -300,7 +317,7 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
       let targetClinicId: string | null = null
       let targetRole = 'yonetici'
 
-      if (hostTenant && !isSharedAppHostname(reqHost)) {
+      if (hostTenant && (tenantLogin || fallbackHost)) {
         const directMembership =
           (await getActiveMembership(existingUser.id, hostTenant.clinicId)) ??
           (existingUser.isPlatformAdmin
@@ -355,6 +372,16 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
           })
           .where(eq(users.id, existingUser.id))
 
+        if (fallbackHost && fallbackLabel) {
+          const transfer = newPanelTransfer(fallbackHost, existingUser.id, targetClinicId, plan, {
+            channel: 'google', proof: storedState.state,
+          })
+          await db.insert(authOtpChallenges).values(transfer.row)
+          const origin = isLocalHostname(reqHost)
+            ? `http://${reqHost}:${new URL(redirectUri).port || '3000'}` : `https://${reqHost}`
+          set.headers['cache-control'] = 'no-store'
+          return redirect302(set, `${origin}/isletme/${fallbackLabel}/login#aktar=${transfer.code}&kanal=google`)
+        }
         if (tenantLogin && reqHost !== hostnameFromRequest(request)) {
           const transfer = newPanelTransfer(reqHost, existingUser.id, targetClinicId, plan, {
             channel: 'google', proof: storedState.state,

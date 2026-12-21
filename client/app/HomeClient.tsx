@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { ThemeToggle } from './theme-provider'
 import { AiLiveSession, hasSpokenFarewell, type LiveChatCallbacks, type SessionConfig } from '@/lib/ai-live'
 import { AudioStreamPlayer, MicrophoneCapture } from '@/lib/audio'
+import { assistantApiPath, assistantLogoPath } from '@/lib/assistant-api-path'
 
 type VoiceStatus = 'idle' | 'connecting' | 'listening' | 'speaking' | 'thinking' | 'error'
 
@@ -206,7 +207,7 @@ export default function Home() {
 
   // Fetch config on mount (safe, just static DB info)
   useEffect(() => {
-    fetch('/api/direct-session-config')
+    fetch(assistantApiPath('/api/direct-session-config'))
       .then(r => r.json())
       .then((config: SessionConfig) => {
         setSessionConfig(config)
@@ -235,7 +236,7 @@ export default function Home() {
     let currentApiKey = mode === 'text' ? '__server__' : ''
     if (mode === 'audio') {
       try {
-        const r = await fetch('/api/direct-session', { method: 'POST', cache: 'no-store' })
+        const r = await fetch(assistantApiPath('/api/direct-session'), { method: 'POST', cache: 'no-store' })
         const d = await r.json().catch(() => ({}))
         if (!r.ok) {
           throw new Error(
@@ -265,7 +266,7 @@ export default function Home() {
 
     let activeSessionConfig = sessionConfig
     try {
-      const cfgRes = await fetch('/api/direct-session-config')
+      const cfgRes = await fetch(assistantApiPath('/api/direct-session-config'))
       if (cfgRes.ok) {
         const freshCfg = (await cfgRes.json()) as SessionConfig
         activeSessionConfig = freshCfg
@@ -283,7 +284,7 @@ export default function Home() {
 
     let liveConfig = activeSessionConfig
     try {
-      const response = await fetch('/api/flow-sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ direction: 'web' }) })
+      const response = await fetch(assistantApiPath('/api/flow-sessions'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ direction: 'web' }) })
       if (response.ok) {
         const flowSession = await response.json()
         liveConfig = {
@@ -484,7 +485,7 @@ export default function Home() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           {sessionConfig?.branding?.logoUrl && !logoError ? (
             <img
-              src={sessionConfig.branding.logoUrl}
+              src={assistantLogoPath(sessionConfig.branding.logoUrl)}
               alt="Logo"
               onError={() => setLogoError(true)}
               style={{
@@ -542,7 +543,7 @@ export default function Home() {
         }}>
           {sessionConfig?.branding?.logoUrl && !logoError && (
             <img
-              src={sessionConfig.branding.logoUrl}
+              src={assistantLogoPath(sessionConfig.branding.logoUrl)}
               alt="Logo"
               onError={() => setLogoError(true)}
               style={{

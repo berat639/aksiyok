@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState } from 'react'
 import { submitPanelTransfer } from '@/lib/panel-transfer'
 import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { ThemeToggle } from '../theme-provider'
 import { useAuth } from '@/lib/auth-context'
 import depth from '@/styles/clinic-depth.module.css'
@@ -45,16 +45,22 @@ function LoginFormContent() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const router = useRouter()
+  const pathname = usePathname()
+  const fallbackLabel = /^\/isletme\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\/login\/?$/.exec(pathname)?.[1]
   const searchParams = useSearchParams()
   const { refreshUser } = useAuth()
 
   useEffect(() => {
-    const code = /^#aktar=([\w-]{43})$/.exec(window.location.hash)?.[1]
-    if (!code) return
-    window.history.replaceState(null, '', '/login')
+    const hash = new URLSearchParams(window.location.hash.slice(1))
+    const code = hash.get('aktar')
+    const fallbackGoogle = hash.get('kanal') === 'google' && fallbackLabel
+    if (hash.get('kanal') && !fallbackGoogle) return
+    if (!code || !/^[\w-]{43}$/.test(code)) return
+    window.history.replaceState(null, '', pathname)
     setLoading(true)
-    submitPanelTransfer(window.location.origin, code)
-  }, [])
+    submitPanelTransfer(window.location.origin, code,
+      fallbackGoogle ? `${fallbackLabel}.aksatmaz.com` : undefined, fallbackGoogle ? 'google' : undefined)
+  }, [fallbackLabel, pathname])
 
   const oauthError = mapOAuthError(searchParams.get('error'))
   const visibleError = error || oauthError
@@ -67,7 +73,7 @@ function LoginFormContent() {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, ...(fallbackLabel ? { businessHostname: `${fallbackLabel}.aksatmaz.com` } : {}) }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -137,7 +143,7 @@ function LoginFormContent() {
         )}
 
         <a
-          href="/api/auth/google/start?mode=login"
+          href={`/api/auth/google/start?mode=login${fallbackLabel ? `&business=${encodeURIComponent(fallbackLabel)}` : ''}`}
           className={depth.btn}
           style={{
             width: '100%',
