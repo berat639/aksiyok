@@ -197,7 +197,7 @@ export const platformPlugin = new Elysia({ prefix: '/api/platform' })
   }, {
     body: t.Object({
       name: t.String({ minLength: 2, maxLength: 120 }),
-      hostname: t.String({ minLength: 3, maxLength: 253 }),
+      hostname: t.Optional(t.String({ minLength: 3, maxLength: 253 })),
       timezone: t.Optional(t.String({ minLength: 3, maxLength: 80 })),
       businessTemplate: t.Optional(t.Union([t.Literal('general'), t.Literal('dental_clinic')])),
       sourceClinicId: t.Optional(t.String({ format: 'uuid' })),
@@ -223,7 +223,7 @@ export const platformPlugin = new Elysia({ prefix: '/api/platform' })
   }, {
     body: t.Object({
       name: t.String({ minLength: 2, maxLength: 120 }),
-      hostname: t.String({ minLength: 3, maxLength: 253 }),
+      hostname: t.Optional(t.String({ minLength: 3, maxLength: 253 })),
       timezone: t.Optional(t.String({ minLength: 3, maxLength: 80 })),
       businessTemplate: t.Optional(t.Union([t.Literal('general'), t.Literal('dental_clinic')])),
       sourceClinicId: t.Optional(t.String({ format: 'uuid' })),

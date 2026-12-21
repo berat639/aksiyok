@@ -10,7 +10,23 @@ import {
   buildIyzicoAuthHeader,
   resolveIyzicoBuyerIdentityNumber,
 } from './iyzico'
-import { isSharedAppHostname } from '../tenancy/hostname'
+import { businessAddressError, isSharedAppHostname } from '../tenancy/hostname'
+import { businessLabel } from '../../../client/lib/business-address'
+
+describe('İşletme adresleri', () => {
+  test('Türkçe adları boşluk ve rastgele son ek olmadan dönüştürür', () => {
+    expect(businessLabel('İnci & Çınar 34')).toBe('incicinar34')
+    expect(businessLabel('ŞİŞLİ Güzellik – Özgür Dağ')).toBe('sisliguzellikozgurdag')
+    expect(businessLabel('ğ'.repeat(71))).toBe('g'.repeat(63))
+  })
+
+  test('sistem adlarını ve geçersiz adresleri reddeder', () => {
+    for (const label of ['api', 'panel', 'mail', 'ns1', 'www', 'a.b', '', 'a'.repeat(64), 'a/xyz']) {
+      expect(businessAddressError(label)).not.toBeNull()
+    }
+    expect(businessAddressError('yildizdis34')).toBeNull()
+  })
+})
 
 describe('SaaS plan catalog & normalization', () => {
   test('normalizes legacy baslangic to demo and preserves pro/kurumsal', () => {

@@ -1,4 +1,4 @@
-# One public origin: aksatmaz.com. Marketing owns /; panel routes use the same host.
+# Marketing owns aksatmaz.com/; individual business routes use the file provider.
 # Keep this service's Dokploy Domains list empty: these labels own path routing.
 # Configure secrets in Dokploy Environment; do not commit their values.
 services:
@@ -47,6 +47,7 @@ services:
       CLIENT_APP_URL: https://aksatmaz.com
       CORS_ORIGIN: https://aksatmaz.com,https://www.aksatmaz.com
       SHARED_APP_HOSTS: aksatmaz.com
+      RESERVED_TENANT_HOSTS: ${RESERVED_TENANT_HOSTS:-}
       DEFAULT_CLINIC_HOSTS: aksatmaz.com
       DEFAULT_CLINIC_NAME: Aksatmaz
       PLATFORM_ADMIN_HOSTS: aksatmaz.com

@@ -16,8 +16,27 @@ import {
 } from '../tenancy/context'
 import { canManagePlatform } from '../platform/access'
 import { getClinicEntitlements } from '../services/subscriptions'
+import { exchangePanelTransfer } from '../tenancy/transfer'
 
 export const authPlugin = new Elysia({ prefix: '/api/auth' })
+
+  .post('/transfer', async ({ body, cookie, request, set }) => {
+    const code = (body as { code?: unknown } | null)?.code
+    const transfer = typeof code === 'string'
+      ? await exchangePanelTransfer(request, code, cookie.google_login?.value as string | undefined)
+      : null
+    set.headers['cache-control'] = 'no-store'
+    set.status = 303
+    set.headers.location = transfer?.path ?? '/login?error=oturum_gecersiz'
+    if (transfer) {
+      cookie.token.set({
+        value: transfer.token, httpOnly: true, sameSite: 'lax', path: '/', maxAge: 8 * 3600,
+        secure: process.env.NODE_ENV === 'production' || request.headers.get('x-forwarded-proto') === 'https',
+      })
+      cookie.google_login.set({ value: '', path: '/', maxAge: 0 })
+    }
+    return ''
+  })
 
   .post('/login', async ({ body, set, cookie, request }) => {
     const { email, password, clinicId: requestedClinicId } = body as {
@@ -37,7 +56,7 @@ export const authPlugin = new Elysia({ prefix: '/api/auth' })
     let tenant = await resolveTenantFromRequest(request)
     let membership: { clinicId: string; userId: string; role: string; active: boolean } | null = null
 
-    if (isSharedAppHostname(reqHost) || !tenant) {
+    if (isSharedAppHostname(reqHost)) {
       const userClinics = await db
         .select({
           clinicId: clinics.id,
@@ -94,7 +113,7 @@ export const authPlugin = new Elysia({ prefix: '/api/auth' })
       if (tenant) {
         setRequestTenant(request, tenant)
       }
-    } else {
+    } else if (tenant) {
       const existingMembership = await getActiveMembership(user.id, tenant.clinicId)
       membership =
         existingMembership ??

@@ -1,5 +1,5 @@
 import { Elysia } from 'elysia'
-import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import { db } from '../db/client'
 import {
@@ -14,11 +14,12 @@ import {
   upgradeRequests,
   users,
 } from '../db/schema'
-import { createSession } from '../db/repositories/users'
 import { buildDefaultWebFlow } from '../db/repositories/flows'
 import { DEFAULT_CATEGORIES } from '../db/repositories/categories'
 import { DEFAULT_NEUTRAL_CATEGORIES } from '../platform/roles'
-import { signToken } from '../middleware/auth'
+import { addressTaken, businessLabel, BUSINESS_SUFFIX } from '../../../client/lib/business-address'
+import { businessAddressError, hostnameFromRequest, isSharedAppHostname } from '../tenancy/hostname'
+import { newPanelTransfer } from '../tenancy/transfer'
 import { sendSMS } from '../services/netgsm'
 import { sendEmail } from '../services/email'
 import { isIyzicoConfigured } from '../services/iyzico'
@@ -28,7 +29,7 @@ import {
   normalizePlanId,
   normalizeTurkishMobilePhone,
 } from '../services/subscriptions'
-import { invalidateTenantCache, registerAllowedTenantHostname } from '../tenancy/context'
+import { findTenantByHostname, invalidateTenantCache, isLocalHostname, registerAllowedTenantHostname } from '../tenancy/context'
 import { isGoogleOAuthConfigured, verifyGoogleOnboardingToken } from './google-auth'
 
 export { normalizeTurkishMobilePhone } from '../services/subscriptions'
@@ -51,6 +52,7 @@ export interface LegalConsentsInput {
 interface SignupOtpPayload {
   name: string
   businessName: string
+  address?: string
   email: string
   phone: string
   planId: 'demo' | 'pro'
@@ -87,30 +89,12 @@ function isHttpsRequest(request: Request): boolean {
   }
 }
 
-function slugifyBusinessName(name: string): string {
-  const trMap: Record<string, string> = {
-    ç: 'c',
-    ğ: 'g',
-    ı: 'i',
-    İ: 'i',
-    ö: 'o',
-    ş: 's',
-    ü: 'u',
-    Ç: 'c',
-    Ğ: 'g',
-    Ö: 'o',
-    Ş: 's',
-    Ü: 'u',
-  }
-  const ascii = Array.from(name)
-    .map((ch) => trMap[ch] ?? ch)
-    .join('')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32)
-    .replace(/-+$/g, '')
-  return ascii || 'isletme'
+async function checkAddress(label: string) {
+  const error = businessAddressError(label)
+  if (error) return error
+  const [existing] = await db.select({ id: clinicDomains.id }).from(clinicDomains)
+    .where(eq(clinicDomains.hostname, label + BUSINESS_SUFFIX)).limit(1)
+  return existing ? addressTaken : null
 }
 
 function hashOtpCode(code: string): string {
@@ -208,6 +192,22 @@ async function findConflictingSignupAccount(params: {
 }
 
 export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
+  .get('/address', async ({ request, set }) => {
+    set.headers['cache-control'] = 'no-store'
+    const hostname = hostnameFromRequest(request)
+    if (isSharedAppHostname(hostname)) return { shared: true }
+    const tenant = await findTenantByHostname(hostname)
+    if (!tenant || tenant.isActive === false) {
+      set.status = 404
+      return { error: 'Bu web adresine bağlı aktif bir işletme bulunamadı.' }
+    }
+    return { hostname, clinicId: tenant.clinicId }
+  })
+  .get('/signup/address', async ({ query, set }) => {
+    set.headers['cache-control'] = 'no-store'
+    const error = await checkAddress(String(query.address ?? ''))
+    return { available: !error, error }
+  })
   .get('/plans', () => ({
     plans: [PLAN_CATALOG.demo, PLAN_CATALOG.pro, PLAN_CATALOG.kurumsal],
     vatRate: 20,
@@ -237,6 +237,12 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
     if (rawBusinessName.length < 2 || rawBusinessName.length > 120) {
       set.status = 400
       return { error: 'İşletme adı 2 ile 120 karakter arasında olmalıdır.' }
+    }
+    const address = String(b.address ?? businessLabel(rawBusinessName)).trim().toLowerCase()
+    const addressIssue = await checkAddress(address)
+    if (addressIssue) {
+      set.status = addressIssue === addressTaken ? 409 : 400
+      return { error: addressIssue, field: 'address' }
     }
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       set.status = 400
@@ -343,6 +349,7 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
     const payload: SignupOtpPayload = {
       name: rawName,
       businessName: rawBusinessName,
+      address,
       email: cleanEmail,
       phone: normalizedPhone,
       planId,
@@ -482,9 +489,22 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
 
     const ip = requestIp(request)
     const trialEndsAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
-    const slugBase = slugifyBusinessName(payload.businessName)
+    const source = hostnameFromRequest(request)
+    if (!isSharedAppHostname(source)) {
+      set.status = 403
+      return { error: 'Lütfen kaydınızı ana site üzerinden tamamlayın.' }
+    }
+    const label = payload.address ?? businessLabel(payload.businessName)
+    const addressIssue = businessAddressError(label)
+    if (addressIssue) {
+      set.status = 400
+      return { error: addressIssue, field: 'address' }
+    }
+    const generatedHostname = label + BUSINESS_SUFFIX
+    const destination = process.env.NODE_ENV !== 'production' && isLocalHostname(source)
+      ? `${label}.localhost` : generatedHostname
 
-    let provisioned: { userId: string; clinicId: string; hostname: string }
+    let provisioned: { clinicId: string; code: string }
     try {
       provisioned = await db.transaction(async (tx) => {
         const [consumed] = await tx
@@ -551,23 +571,13 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
 
         const clinicId = clinic!.id
 
-        let generatedHostname = `${slugBase}-${randomBytes(3).toString('hex')}.aksatmaz.com`
-        for (let attempt = 0; attempt < 5; attempt++) {
-          const [dup] = await tx
-            .select({ id: clinicDomains.id })
-            .from(clinicDomains)
-            .where(eq(clinicDomains.hostname, generatedHostname))
-            .limit(1)
-          if (!dup) break
-          generatedHostname = `${slugBase}-${randomBytes(4).toString('hex')}.aksatmaz.com`
-        }
-
-        await tx.insert(clinicDomains).values({
+        const [domain] = await tx.insert(clinicDomains).values({
           clinicId,
           hostname: generatedHostname,
           isPrimary: true,
           isActive: true,
-        })
+        }).onConflictDoNothing({ target: clinicDomains.hostname }).returning({ id: clinicDomains.id })
+        if (!domain) throw new Error('ADDRESS_TAKEN')
 
         await tx.insert(clinicMemberships).values({
           clinicId,
@@ -636,9 +646,17 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
           },
         })
 
-        return { userId, clinicId, hostname: generatedHostname }
+        const transfer = newPanelTransfer(destination, userId, clinicId, payload.planId, {
+          channel: 'signup', proof: source,
+        })
+        await tx.insert(authOtpChallenges).values(transfer.row)
+        return { clinicId, code: transfer.code }
       })
     } catch (err: any) {
+      if (err?.message === 'ADDRESS_TAKEN') {
+        set.status = 409
+        return { error: addressTaken, field: 'address' }
+      }
       if (err?.message === 'OTP_ALREADY_CONSUMED') {
         set.status = 400
         return { error: 'Bu doğrulama kodu zaten kullanıldı.' }
@@ -655,32 +673,10 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
       return { error: 'Hesap oluşturulurken beklenmeyen bir hata oluştu.' }
     }
 
-    invalidateTenantCache(provisioned.hostname)
-    registerAllowedTenantHostname(provisioned.hostname)
-
-    const jti = randomUUID()
-    const sessionExpiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000)
-    await createSession({
-      userId: provisioned.userId,
-      tokenJti: jti,
-      ipAddress: ip,
-      userAgent: request.headers.get('user-agent') || undefined,
-      expiresAt: sessionExpiresAt,
-    })
-
-    const token = await signToken(
-      { id: provisioned.userId, role: 'yonetici', clinicId: provisioned.clinicId },
-      jti,
-    )
+    invalidateTenantCache(generatedHostname)
+    registerAllowedTenantHostname(generatedHostname)
+    set.headers['cache-control'] = 'no-store'
     const secure = isHttpsRequest(request)
-    cookie.token.set({
-      value: token,
-      httpOnly: true,
-      secure,
-      sameSite: 'lax',
-      maxAge: 8 * 3600,
-      path: '/',
-    })
     cookie.google_onboarding.set({
       value: '',
       httpOnly: true,
@@ -694,7 +690,8 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
       ok: true,
       clinicId: provisioned.clinicId,
       planId: 'demo',
-      redirectTo: payload.planId === 'pro' ? '/panel?tab=integrations&upgrade=pro' : '/panel',
+      hostname: destination,
+      transferCode: provisioned.code,
     }
   })
 

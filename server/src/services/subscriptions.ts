@@ -192,6 +192,7 @@ export const subscriptionDDL: readonly string[] = [
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS origin_host TEXT`,
   `CREATE INDEX IF NOT EXISTS oauth_states_expires_idx ON oauth_states (expires_at)`,
   `CREATE TABLE IF NOT EXISTS upgrade_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

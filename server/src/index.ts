@@ -182,9 +182,7 @@ function isAllowedCorsOrigin(request: Request): boolean {
     const hostname = normalizeHostname(parsed.hostname)
     if (!hostname) return false
     if (corsEnvHostnames.has(hostname)) return true
-    if (hostname === 'aksatmaz.com' || hostname.endsWith('.aksatmaz.com')) {
-      return parsed.protocol === 'https:' || process.env.NODE_ENV !== 'production'
-    }
+    if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') return false
     return isAllowedTenantCorsHostname(hostname)
   } catch {
     return false
@@ -217,7 +215,7 @@ async function resolveEffectiveRequestTenant(
   let tenant = await resolveTenantFromRequest(request)
   const reqHost = hostnameFromRequest(request)
   const token = explicitCookieToken || readCookieFromHeader(request, 'token')
-  if (token && (isSharedAppHostname(reqHost) || !tenant)) {
+  if (token && isSharedAppHostname(reqHost)) {
     const payload = await verifyToken(token)
     if (payload?.clinicId) {
       const tokenTenant = await getTenantByClinicId(payload.clinicId, reqHost)
@@ -239,11 +237,14 @@ const app = new Elysia()
     // the database lookup in onRequest. Resolve and enter the tenant again at
     // the last lifecycle boundary so route handlers and repositories always
     // see the request's clinic context (including shared-host JWT clinicId).
-    setRequestTenant(
-      request,
-      await resolveEffectiveRequestTenant(request, cookie.token?.value as string | undefined),
-    )
+    const resolved = await resolveEffectiveRequestTenant(request, cookie.token?.value as string | undefined)
+    setRequestTenant(request, resolved)
     const pathname = new URL(request.url).pathname
+    if (/^\/(?:ws|uploads|api\/(?:web-assistant|direct-session-config|tools|flow-sessions|branding))(?:\/|$)/.test(pathname)
+      && (!resolved || resolved.isActive === false)) {
+      set.status = 404
+      return { error: 'Bu alan adı için aktif işletme bulunamadı.' }
+    }
     const protectedPrefixes = [
       '/api/admin', '/api/dental', '/api/yonetici', '/api/finance', '/api/shifts',
       '/api/notifications', '/api/platform', '/api/knowledge', '/api/dynamic-tables', '/api/calendar',
@@ -2287,7 +2288,7 @@ const app = new Elysia()
   .post('/api/flow-sessions/:id/events', async ({ params, body, request, set }) => {
     const { getAuthorizedWebFlowEngine } = await import('./services/flow-engine')
     const engine = getAuthorizedWebFlowEngine(params.id, request.headers.get('x-flow-session-key') || undefined)
-    if (!engine) { set.status = 404; return { error: 'Görüşme bulunamadı veya süresi doldu.' } }
+    if (!engine || engine.clinicId !== currentClinicId()) { set.status = 404; return { error: 'Görüşme bulunamadı veya süresi doldu.' } }
     const event = (body || {}) as { id?: string; revision?: number; fields?: Record<string, unknown>; intent?: 'continue' | 'end' | 'new_person' }
     return engine.accept(event)
   })
@@ -2295,7 +2296,7 @@ const app = new Elysia()
   .post('/api/flow-sessions/:id/actions', async ({ params, body, request, set }) => {
     const { getAuthorizedWebFlowEngine } = await import('./services/flow-engine')
     const engine = getAuthorizedWebFlowEngine(params.id, request.headers.get('x-flow-session-key') || undefined)
-    if (!engine) { set.status = 404; return { success: false, message: 'Görüşme bulunamadı veya süresi doldu.' } }
+    if (!engine || engine.clinicId !== currentClinicId()) { set.status = 404; return { success: false, message: 'Görüşme bulunamadı veya süresi doldu.' } }
     const input = (body || {}) as { name?: string; args?: Record<string, unknown> }
     const args = input.args || {}
     if (!['randevuOlustur', 'hastaNotKaydet', 'musteriNotKaydet', 'cagriySonlandir', 'aramaAktar', 'whatsappKonumGonder', 'veriTablosunaKaydet', 'veriTablosuSorgula'].includes(String(input.name || ''))) {
@@ -2410,7 +2411,8 @@ const app = new Elysia()
 
   .delete('/api/flow-sessions/:id', async ({ params, request, set }) => {
     const { getAuthorizedWebFlowEngine, closeFlowEngine } = await import('./services/flow-engine')
-    if (!getAuthorizedWebFlowEngine(params.id, request.headers.get('x-flow-session-key') || undefined)) { set.status = 404; return { error: 'Görüşme bulunamadı.' } }
+    const engine = getAuthorizedWebFlowEngine(params.id, request.headers.get('x-flow-session-key') || undefined)
+    if (!engine || engine.clinicId !== currentClinicId()) { set.status = 404; return { error: 'Görüşme bulunamadı.' } }
     await closeFlowEngine(params.id)
     return { success: true }
   })
@@ -2740,12 +2742,13 @@ app.ws('/ws', {
   idleTimeout: 120, // Elysia seviyesi idle (saniye) — ek güvenlik ağı
 
   async open(ws) {
-    const tenant = currentTenant()
-    if (!tenant) {
-      ws.send(JSON.stringify({ type: 'error', message: 'Bu domain için işletme tanımlanmamış.' }))
+    const tenant = await resolveEffectiveRequestTenant(ws.data.request)
+    if (!tenant || tenant.isActive === false) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Bu alan adı için aktif işletme bulunamadı.' }))
       ws.close()
       return
     }
+    setRequestTenant(ws.data.request, tenant)
     const shortId = randomUUID().slice(0, 8)
     console.log(`[${shortId}] Client connected`)
     const startedAt = new Date()

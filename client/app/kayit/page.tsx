@@ -2,12 +2,14 @@
 
 import React, { Suspense, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { IMaskInput } from 'react-imask'
 import { TR_PHONE_INTL_MASK, TR_PHONE_DEFINITIONS, stripTrCountryCodeOnPaste } from '@/lib/phone-mask'
 import { CheckCircle2, Sparkles, Building2 } from 'lucide-react'
 import { ThemeToggle } from '../theme-provider'
-import { useAuth } from '@/lib/auth-context'
+import { businessLabel, BUSINESS_SUFFIX } from '@/lib/business-address'
+import { useAddressCheck } from '@/lib/use-address-check'
+import { submitPanelTransfer } from '@/lib/panel-transfer'
 import { LegalDocumentModal, PaymentTrustFooter, type LegalDocKey } from '@/lib/legal-documents'
 import InfoTooltip from '../admin/components/ui/InfoTooltip'
 import depth from '@/styles/clinic-depth.module.css'
@@ -38,9 +40,7 @@ function GoogleIcon() {
 }
 
 function KayitContent() {
-  const router = useRouter()
   const searchParams = useSearchParams()
-  const { refreshUser } = useAuth()
 
   const rawPlan = searchParams.get('plan')
   const initialPlan: SelectedPlan =
@@ -55,6 +55,11 @@ function KayitContent() {
   // Signup form fields
   const [name, setName] = useState(searchParams.get('name') || '')
   const [businessName, setBusinessName] = useState('')
+  const [customLabel, setCustomLabel] = useState<string | null>(null)
+  const label = customLabel ?? businessLabel(businessName)
+  const check = useAddressCheck(step === 'form' && plan !== 'kurumsal' ? label : '')
+  const [pending, setPending] = useState<{ origin: string; code: string; clinicId: string; expires: number }>()
+  const [attempt, setAttempt] = useState(0)
   const [phoneNational, setPhoneNational] = useState('')
   const [email, setEmail] = useState(searchParams.get('email') || '')
   const [password, setPassword] = useState('')
@@ -83,6 +88,38 @@ function KayitContent() {
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (!pending) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const deadline = Math.min(Date.now() + 120_000, pending.expires)
+    async function waitForAddress(target: NonNullable<typeof pending>) {
+      if (Date.now() >= deadline) {
+        setError('Hesabınız oluşturuldu ancak adresiniz henüz hazır değil. Yeniden kontrol edebilirsiniz.')
+        return
+      }
+      try {
+        const response = await fetch(`${target.origin}/api/public/address`, {
+          credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+        })
+        const address = response.ok ? await response.json() : null
+        if (address?.clinicId === target.clinicId && address.hostname === new URL(target.origin).hostname) {
+          if (!stopped) submitPanelTransfer(target.origin, target.code)
+          return
+        }
+      } catch (err) {
+        // DNS and HTTPS may not be reachable yet. Only retry until the visible timeout.
+        if (!(err instanceof TypeError || err instanceof DOMException)) {
+          if (!stopped) setError('İşletme adresi doğrulanamadı.')
+          return
+        }
+      }
+      if (!stopped) timer = setTimeout(() => waitForAddress(target), 4000)
+    }
+    void waitForAddress(pending)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [pending, attempt])
+
+  useEffect(() => {
     if (errorParam === 'google_yapilandirilmamis') {
       setError('Google ile hızlı kayıt şu anda bu ortamda yapılandırılmamış. Formu doldurarak devam edebilirsiniz.')
     } else if (errorParam) {
@@ -109,6 +146,10 @@ function KayitContent() {
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    if (!check.available) {
+      setError(check.message || 'Lütfen bir web adresi seçin.')
+      return
+    }
 
     if (phoneNational.length !== 10 || !phoneNational.startsWith('5')) {
       setError('Lütfen geçerli bir cep telefonu numarasını +90 (5XX) XXX XX XX biçiminde girin.')
@@ -131,6 +172,7 @@ function KayitContent() {
         body: JSON.stringify({
           name: name.trim(),
           businessName: businessName.trim(),
+          address: label,
           email: email.trim().toLowerCase(),
           phone: toE164Tr(phoneNational),
           channel: otpChannel,
@@ -181,17 +223,17 @@ function KayitContent() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
+        if (data.field === 'address') { setStep('form'); setOtpCode('') }
         setError(data.error || 'Doğrulama kodu geçersiz veya süresi dolmuş.')
         return
       }
-      await refreshUser()
-      const targetUrl =
-        typeof data.redirectTo === 'string' && data.redirectTo.trim()
-          ? data.redirectTo
-          : plan === 'pro'
-            ? '/panel?tab=integrations&upgrade=pro'
-            : '/panel'
-      router.push(targetUrl)
+      const local = process.env.NODE_ENV !== 'production' && data.hostname === `${label}.localhost`
+      if ((!local && data.hostname !== label + BUSINESS_SUFFIX) || !data.clinicId || !data.transferCode) {
+        setError('Kaydınız tamamlandı ancak adresiniz doğrulanamadı. Lütfen giriş yapın.')
+        return
+      }
+      const origin = local ? `http://${data.hostname}:${window.location.port}` : `https://${data.hostname}`
+      setPending({ origin, clinicId: data.clinicId, code: data.transferCode, expires: Date.now() + 590_000 })
     } catch {
       setError('Doğrulama sırasında bağlantı hatası oluştu.')
     } finally {
@@ -313,7 +355,19 @@ function KayitContent() {
         )}
 
         {/* KURUMSAL FLOW */}
-        {plan === 'kurumsal' ? (
+        {pending ? (
+          <div className={depth.subcard} style={{ display: 'grid', gap: 10, overflowWrap: 'anywhere' }} role="status">
+            <strong>{pending.origin}</strong>
+            {!error ? 'Adresiniz hazırlanıyor. Hazır olduğunda paneliniz otomatik açılacak.' : (
+              <>
+                {Date.now() < pending.expires && (
+                  <button type="button" className={depth.btn} onClick={() => { setError(''); setAttempt(n => n + 1) }}>Yeniden kontrol et</button>
+                )}
+                <a className={depth.btn} href={`${pending.origin}/login`}>İşletme adresimden giriş yap</a>
+              </>
+            )}
+          </div>
+        ) : plan === 'kurumsal' ? (
           leadSubmitted ? (
             <div
               className={depth.subcard}
@@ -542,6 +596,23 @@ function KayitContent() {
                 </label>
               </div>
 
+              <label style={{ display: 'grid', gap: 5, minWidth: 0 }}>
+                <strong>İşletme web adresiniz *</strong>
+                <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input className={depth.input} required maxLength={63} autoCapitalize="none" spellCheck={false} disabled={loading}
+                    value={label} onChange={e => setCustomLabel(e.target.value.toLowerCase())}
+                    placeholder="kayapoliklinigi" style={{ minWidth: 0 }} />
+                  <strong>{BUSINESS_SUFFIX}</strong>
+                </span>
+                <small role="status" style={{ color: check.available ? 'var(--btn-clinic-mint-fg)' : 'var(--foreground-2)' }}>{check.message}</small>
+              </label>
+              {check.available && (
+                <div className={depth.subcard} style={{ overflowWrap: 'anywhere' }}>
+                  Web asistanı: https://{label}{BUSINESS_SUFFIX}<br />
+                  Panel girişi: https://{label}{BUSINESS_SUFFIX}/login
+                </div>
+              )}
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Telefon Numarası *</span>
@@ -688,7 +759,7 @@ function KayitContent() {
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !check.available}
                 className={depth.btnPrimary}
                 style={{ width: '100%', minHeight: 42, borderRadius: 10, fontSize: '0.9rem', fontWeight: 700 }}
               >
@@ -780,6 +851,7 @@ function KayitContent() {
             <button
               type="button"
               className={depth.btn}
+              disabled={loading}
               onClick={() => { setStep('form'); setOtpCode(''); setError('') }}
               style={{ width: '100%' }}
             >

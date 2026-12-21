@@ -1108,6 +1108,7 @@ export const authOtpChallenges = pgTable('auth_otp_challenges', {
 
 export const oauthStates = pgTable('oauth_states', {
   state: text('state').primaryKey(),
+  originHost: text('origin_host'),
   mode: text('mode').notNull(),
   planId: text('plan_id'),
   redirectAfter: text('redirect_after'),

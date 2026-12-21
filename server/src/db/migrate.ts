@@ -7,6 +7,8 @@ import { subscriptionDDL } from '../services/subscriptions'
  * No generated files needed. Safe to run multiple times.
  */
 import postgres from 'postgres'
+import { businessLabel, BUSINESS_SUFFIX } from '../../../client/lib/business-address'
+import { businessAddressError } from '../tenancy/hostname'
 import { readFileSync } from 'node:fs'
 
 const DATABASE_URL = process.env.DATABASE_URL
@@ -1382,6 +1384,35 @@ async function runMigrations() {
       ON CONFLICT (hostname) DO NOTHING
     `
   }
+
+  // Snapshot once: later renames and explicitly removed aliases must stay untouched.
+  await sql.begin(async tx => {
+    const started = await tx`INSERT INTO platform_settings (key, value) VALUES ('tenancy.addresses.v1', '1')
+      ON CONFLICT (key) DO NOTHING RETURNING key`
+    if (!started.length) return
+    const businesses = await tx<{ id: string; name: string }[]>`SELECT id, name FROM clinics WHERE id <> ${defaultClinicId}`
+    const candidates = new Map<string, string[]>()
+    for (const { id, name } of businesses) {
+      const label = businessLabel(name)
+      const group = candidates.get(label) ?? []
+      group.push(id)
+      candidates.set(label, group)
+    }
+    for (const [label, ids] of candidates) {
+      const hostname = label + BUSINESS_SUFFIX
+      if (ids.length === 1 && !businessAddressError(label)) {
+        const inserted = await tx`INSERT INTO clinic_domains (clinic_id, hostname, is_primary, is_active)
+          VALUES (${ids[0]!}, ${hostname}, false, true) ON CONFLICT (hostname) DO NOTHING RETURNING id`
+        if (inserted.length) continue
+      }
+      for (const id of ids) {
+        await tx`INSERT INTO clinic_settings (clinic_id, key, value)
+          SELECT ${id}, 'tenancy.address_review', '1' WHERE NOT EXISTS (
+            SELECT 1 FROM clinic_domains WHERE clinic_id = ${id} AND hostname = ${hostname} AND is_active
+          ) ON CONFLICT DO NOTHING`
+      }
+    }
+  })
 
   for (const ddl of integrationDDL) await sql.unsafe(ddl)
   for (const ddl of treatmentPlanningDDL) await sql.unsafe(ddl)

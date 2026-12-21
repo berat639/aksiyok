@@ -2,10 +2,10 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { and, eq, sql as drizzleSql } from 'drizzle-orm'
 import { db } from '../db/client'
 import { clinicDomains, clinics } from '../db/schema'
-import { hostnameFromRequest, normalizeHostname } from './hostname'
+import { hostnameFromRequest, isSharedAppHostname, localAlias, normalizeHostname } from './hostname'
 import { type BusinessTemplate, normalizeBusinessTemplate } from '../platform/roles'
 
-export { hostnameFromRequest, normalizeHostname } from './hostname'
+export { hostnameFromRequest, isSharedAppHostname, normalizeHostname } from './hostname'
 
 export interface TenantContext {
   clinicId: string
@@ -68,34 +68,8 @@ const cache = new Map<string, { value: TenantContext | null; expiresAt: number }
 const clinicByIdCache = new Map<string, { value: Omit<TenantContext, 'hostname'> & { primaryHostname: string }; expiresAt: number }>()
 const CACHE_TTL_MS = 30_000
 
-const BUILTIN_SHARED_APP_HOSTS = new Set<string>([
-  'localhost',
-  '127.0.0.1',
-  '::1',
-  'aksatmaz.com',
-  'www.aksatmaz.com',
-  'app.aksatmaz.com',
-  'panel.aksatmaz.com',
-])
-
 export function isLocalHostname(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1'
-}
-
-export function isSharedAppHostname(
-  hostname: string | null | undefined,
-  extraHostsEnv: string | undefined = process.env.SHARED_APP_HOSTS,
-): boolean {
-  const normalized = normalizeHostname(hostname)
-  if (!normalized) return false
-  if (BUILTIN_SHARED_APP_HOSTS.has(normalized)) return true
-  if (extraHostsEnv) {
-    for (const part of extraHostsEnv.split(/[\s,]+/)) {
-      const candidate = normalizeHostname(part)
-      if (candidate && candidate === normalized) return true
-    }
-  }
-  return false
 }
 
 export async function getTenantByClinicId(
@@ -174,8 +148,9 @@ export async function findTenantByHostname(hostnameValue: string): Promise<Tenan
   const cached = cache.get(hostname)
   if (cached && cached.expiresAt > Date.now()) return cached.value
 
-  const value = await queryTenantByHostname(hostname)
-  cache.set(hostname, { value, expiresAt: Date.now() + CACHE_TTL_MS })
+  const alias = localAlias(hostname)
+  const value = await queryTenantByHostname(hostname) ?? (alias ? await queryTenantByHostname(alias) : null)
+  if (value) cache.set(hostname, { value, expiresAt: Date.now() + CACHE_TTL_MS })
   return value
 }
 
@@ -291,7 +266,6 @@ export function startTenantCorsHostSync(): void {
 export function isAllowedTenantCorsHostname(hostname: string | null | undefined): boolean {
   const n = normalizeHostname(hostname)
   if (!n) return false
-  if (n === 'aksatmaz.com' || n.endsWith('.aksatmaz.com')) return true
   if (isSharedAppHostname(n)) return true
   return activeCorsHostnames.has(n)
 }
@@ -312,6 +286,10 @@ export function requireClinicId(): string {
 
 export function invalidateTenantCache(hostname?: string): void {
   clinicByIdCache.clear()
-  if (hostname) cache.delete(normalizeHostname(hostname))
+  if (hostname) {
+    const host = normalizeHostname(hostname)
+    cache.delete(host)
+    if (process.env.NODE_ENV !== 'production') cache.delete(host.replace(/\.aksatmaz\.com$/, '.localhost'))
+  }
   else cache.clear()
 }

@@ -68,7 +68,7 @@ export async function authenticateRequest(cookie: string | undefined, request?: 
   if (request) {
     const reqHost = hostnameFromRequest(request)
     const hostTenant = await findTenantByHostname(reqHost)
-    if (hostTenant && !isSharedAppHostname(reqHost) && hostTenant.clinicId !== payload.clinicId) {
+    if (!isSharedAppHostname(reqHost) && hostTenant?.clinicId !== payload.clinicId) {
       return null
     }
     const clinicTenant = await getTenantByClinicId(payload.clinicId, reqHost)

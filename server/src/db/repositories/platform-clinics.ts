@@ -1,4 +1,6 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
+import { addressTaken, businessLabel, BUSINESS_SUFFIX } from '../../../../client/lib/business-address'
+import { businessAddressError, isSharedAppHostname } from '../../tenancy/hostname'
 import { db } from '../client'
 import {
   auditLog,
@@ -45,7 +47,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
 
 export interface CreatePlatformClinicInput {
   name: string
-  hostname: string
+  hostname?: string
   timezone?: string
   businessTemplate?: BusinessTemplate
   sourceClinicId?: string
@@ -56,6 +58,7 @@ export interface PlatformClinicRow {
   name: string
   hostname: string
   domains: string[]
+  addressReview?: boolean
   businessTemplate: BusinessTemplate
   isActive: boolean
   planId: PlanId
@@ -85,8 +88,8 @@ function validateHostname(value: string): string {
   if (!hostname || hostname.length > 253) {
     throw new ClinicProvisioningError('Geçerli bir alan adı (hostname) değeri girin.')
   }
-  if (isLocalHostname(hostname)) {
-    throw new ClinicProvisioningError('Yeni işletme için localhost yerine ornek.aksatmaz.com veya firma-a.localhost gibi ayrı bir hostname kullanın.')
+  if (isLocalHostname(hostname) || isSharedAppHostname(hostname)) {
+    throw new ClinicProvisioningError('Bu adres sisteme ayrılmış. Farklı bir adres seçin.')
   }
 
   const labels = hostname.split('.')
@@ -96,7 +99,12 @@ function validateHostname(value: string): string {
     && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
   ))
   if (!valid || (!hostname.includes('.') && hostname !== 'localhost')) {
-    throw new ClinicProvisioningError('Hostname alanına alan adı veya subdomain girilmelidir.')
+    throw new ClinicProvisioningError('Geçerli bir web adresi girin.')
+  }
+  if (hostname.endsWith(BUSINESS_SUFFIX)) {
+    const label = hostname.slice(0, -BUSINESS_SUFFIX.length)
+    const error = businessAddressError(label, true)
+    if (error) throw new ClinicProvisioningError(error)
   }
   return hostname
 }
@@ -141,6 +149,9 @@ export async function listPlatformClinics(): Promise<PlatformClinicRow[]> {
       id: clinics.id,
       name: clinics.name,
       businessTemplate: clinics.businessTemplate,
+      addressReview: sql<boolean>`EXISTS (
+        SELECT 1 FROM clinic_settings WHERE clinic_id = ${clinics.id} AND key = 'tenancy.address_review'
+      )`,
       planId: clinics.planId,
       planStatus: clinics.planStatus,
       trialEndsAt: clinics.trialEndsAt,
@@ -182,6 +193,7 @@ export async function listPlatformClinics(): Promise<PlatformClinicRow[]> {
       name: row.name,
       hostname: row.hostname || row.domains?.[0] || '',
       domains: Array.isArray(row.domains) ? row.domains.filter(Boolean) : [],
+      addressReview: row.addressReview,
       businessTemplate: normalizeBusinessTemplate(row.businessTemplate),
       isActive: row.isActive,
       planId: computed.planId,
@@ -198,7 +210,7 @@ export async function createPlatformClinic(
   platformAdminUserId: string,
 ): Promise<PlatformClinicRow> {
   const name = validateClinicName(input.name)
-  const hostname = validateHostname(input.hostname)
+  const hostname = validateHostname(input.hostname ?? businessLabel(name) + BUSINESS_SUFFIX)
   const timezone = validateTimezone(input.timezone)
 
   const created = await db.transaction(async tx => {
@@ -210,7 +222,7 @@ export async function createPlatformClinic(
       .where(eq(clinicDomains.hostname, hostname))
       .limit(1)
     if (existingDomain) {
-      throw new ClinicProvisioningError('Bu hostname başka bir işletmeye bağlı.', 409)
+      throw new ClinicProvisioningError(addressTaken, 409)
     }
 
     let sourceClinic: { id: string; businessTemplate: string } | null = null
@@ -235,12 +247,13 @@ export async function createPlatformClinic(
     const [clinic] = await tx.insert(clinics).values({ name, businessTemplate, isActive: true }).returning()
     if (!clinic) throw new ClinicProvisioningError('İşletme oluşturulamadı.', 500)
 
-    await tx.insert(clinicDomains).values({
+    const [domain] = await tx.insert(clinicDomains).values({
       clinicId: clinic.id,
       hostname,
       isPrimary: true,
       isActive: true,
-    })
+    }).onConflictDoNothing({ target: clinicDomains.hostname }).returning({ id: clinicDomains.id })
+    if (!domain) throw new ClinicProvisioningError(addressTaken, 409)
 
     await tx.insert(clinicMemberships).values({
       clinicId: clinic.id,
@@ -292,7 +305,7 @@ export async function createPlatformClinic(
         .from(clinicSettings)
         .where(eq(clinicSettings.clinicId, sourceClinic.id))
       for (const s of srcSettings) {
-        if (!isSafeCloneableSettingKey(s.key)) continue
+        if (!isSafeCloneableSettingKey(s.key) || s.key.startsWith('tenancy.')) continue
         defaultSettings.push({ clinicId: clinic.id, key: s.key, value: s.value })
       }
     }
@@ -411,12 +424,16 @@ export async function addPlatformClinicDomain(
         })
         .where(eq(clinicDomains.hostname, hostname))
     } else {
-      await tx.insert(clinicDomains).values({
+      const [domain] = await tx.insert(clinicDomains).values({
         clinicId,
         hostname,
         isPrimary: Boolean(input.isPrimary),
         isActive: true,
-      })
+      }).onConflictDoNothing({ target: clinicDomains.hostname }).returning({ id: clinicDomains.id })
+      if (!domain) throw new ClinicProvisioningError(addressTaken, 409)
+    }
+    if (hostname.endsWith(BUSINESS_SUFFIX)) {
+      await tx.delete(clinicSettings).where(and(eq(clinicSettings.clinicId, clinicId), eq(clinicSettings.key, 'tenancy.address_review')))
     }
 
     await tx.insert(auditLog).values({

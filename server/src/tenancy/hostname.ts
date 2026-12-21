@@ -1,3 +1,6 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { addressError, BUSINESS_SUFFIX } from '../../../client/lib/business-address'
+
 export function normalizeHostname(value: string | null | undefined): string {
   if (!value) return ''
   const first = value.split(',')[0]?.trim().toLowerCase() ?? ''
@@ -25,7 +28,6 @@ export function verifiedPublicHostname(
   const expected = Buffer.from(expectedSignature)
   return actual.length === expected.length && timingSafeEqual(actual, expected) ? hostname : ''
 }
-import { createHmac, timingSafeEqual } from 'node:crypto'
 
 const BUILTIN_SHARED_APP_HOSTS = new Set<string>([
   'localhost',
@@ -51,4 +53,23 @@ export function isSharedAppHostname(
     }
   }
   return false
+}
+
+export function businessAddressError(label: string, allowHyphens = false): string | null {
+  if (!(allowHyphens && label.length <= 63 && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(label))) {
+    const error = addressError(label)
+    if (error) return error
+  }
+  const host = label + BUSINESS_SUFFIX
+  const configured = [process.env.RESERVED_TENANT_HOSTS, process.env.PLATFORM_ADMIN_HOSTS,
+    process.env.DEFAULT_CLINIC_HOSTS, process.env.DEFAULT_TENANT_HOSTS].join(',')
+  return isSharedAppHostname(host) || isSharedAppHostname(host, configured)
+    ? 'Bu adres sisteme ayrılmış. Farklı bir adres seçin.'
+    : null
+}
+
+export function localAlias(hostname: string): string | null {
+  if (process.env.NODE_ENV === 'production') return null
+  const label = /^([a-z0-9]+)\.localhost$/.exec(hostname)?.[1]
+  return label && !businessAddressError(label) ? label + BUSINESS_SUFFIX : null
 }

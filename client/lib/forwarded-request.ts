@@ -20,10 +20,14 @@ export function getExternalProtocol(request: NextRequest): string {
 /** Signed by the Next.js server so an internet client cannot choose a tenant
  * by forging forwarding headers on the public backend endpoint. */
 export function getTenantForwardingHeaders(request: NextRequest): Record<string, string> {
-  const hostname = getExternalHostname(request)
+  return forwardingHeaders(getExternalHostname(request), getExternalProtocol(request))
+}
+
+export function forwardingHeaders(host: string, protocol: string): Record<string, string> {
+  const hostname = host.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '')
   const headers: Record<string, string> = {
-    'x-forwarded-host': hostname,
-    'x-forwarded-proto': getExternalProtocol(request),
+    'x-forwarded-host': host,
+    'x-forwarded-proto': protocol,
   }
   const secret = process.env.INTERNAL_PROXY_SECRET?.trim()
   if (secret) {

@@ -134,6 +134,55 @@ dig +short A api.example.com
 dig +short AAAA klinik.example.com
 ```
 
+### Aksatmaz: tekil işletme adresleri ve kendi DNS sunucusu
+
+Bu bölüm yalnızca [`axamaz.compose.yml`](../deploy/dokploy/axamaz.compose.yml) dağıtımı içindir.
+Ana sitedeki `/` pazarlama hizmetinde kalır. İşletmenin `/` ve `/login` istekleri panel hizmetine,
+`/ws` istekleri API'ye gider. Her işletme için ayrı A kaydı ve ayrı Let's Encrypt sertifikası kullanılır.
+Toplu geçiş planlanırken sertifika sağlayıcısının alan adı başına hız sınırlarını kontrol edin.
+
+1. Önce mevcut sağlayıcıdan **tam** bölge dışa aktarımını ve geri dönüş yedeğini alın.
+   Genel DNS sorguları tüm kayıtları vermez. A, AAAA, MX, SPF, DKIM, DMARC, CAA, doğrulama ve servis
+   kayıtlarını koruyun. Yönetilen işletme adreslerini sabit kayıtlarla çakıştırmayın. Diğer servislerin
+   tam adreslerini Dokploy API ortamında `RESERVED_TENANT_HOSTS` listesine virgülle ayırarak girin.
+   Eski bağlantılar korunur; ilk geçişte çakışan adlar için platformda **Bağlı Alan Adları** bölümünü kullanın.
+2. Bağımsız bir ikincil yetkili DNS sunucusu hazırlayın. Birincil sunucuda BIND 9, `named-checkzone`,
+   `rndc`, Python 3 ve `python3-dnspython` gerekir. BIND'i yalnızca ilgili genel IP'de dinleyecek,
+   özyinelemeyi kapatacak, bölge aktarımına yalnızca yetkili ikincilden izin verecek şekilde ayarlayın.
+   TCP/UDP 53, HTTP doğrulaması için 80 ve HTTPS için 443 erişimini doğrulayın.
+   Ücretsiz ikincil için [Hurricane Electric DNS](https://dns.he.net/) üzerinde **Slave domain** olarak
+   `aksatmaz.com` ve birincil sunucunun IP adresini tanımlayabilirsiniz. Panelde bildirilen aktarım
+   adreslerine `allow-transfer` ve `also-notify` izni verin, `notify explicit` kullanın.
+   İkincil doğrulamasını tamamlayın; NS listesini tahmin etmeyin. Her yetkili sunucuda hem ilk yüklemeyi
+   hem de bir sonraki SOA değişikliğinin eşitlendiğini doğrulayın.
+3. İncelenmiş, joker karakter içermeyen BIND bölgesini `/etc/bind/axamaz.base` olarak kaydedin.
+   SOA seri numarasını yükseltin, yeni NS kayıtlarını ve gerekiyorsa adres kayıtlarını ekleyin.
+   `deploy/dokploy/` altındaki `sync_tenant_dns.py` ve `tenant_routes.py` dosyalarını yalnızca yöneticinin
+   yazabildiği `/opt/axamaz-dns/` dizinine, `axamaz-dns.service` ve `axamaz-dns.timer` dosyalarını
+   `/etc/systemd/system/` dizinine kurun. `/etc/axamaz-dns.env` dosyasında `AXAMAZ_DNS_IP` değerini
+   sunucunun genel IPv4 adresine, `AXAMAZ_DB_CONTAINER` değerini Dokploy'daki Aksatmaz PostgreSQL
+   konteynerinin tam adına ayarlayın. Uygulamaya Docker soketi veya Traefik yazma izni vermeyin.
+4. Bu iki değişkenin tanımlandığı yönetici ortamında `python3 /opt/axamaz-dns/sync_tenant_dns.py --bootstrap`
+   ile ilk bölgeyi üretin. `aksatmaz.com` birincil bölgesini `/var/lib/bind/db.aksatmaz.com` dosyasına bağlayın.
+   `named-checkconf -z` kontrolü ve BIND yüklemesinden sonra iki sunucuda da doğrudan `dig @SUNUCU aksatmaz.com SOA`,
+   `MX`, `TXT` ve web kayıtlarını, temsilî işletme A kaydını ve ikincil eşitlemesini doğrulayın.
+5. **Doğrulama öncesinde NS değiştirmeyin.** Gerekli alt ad sunucusu IP kayıtlarını (glue) ve varsa DNSSEC/DS
+   geçişini kayıt firmasında tamamlayın. Yetki devrinden sonra `systemctl daemon-reload` ve
+   `systemctl enable --now axamaz-dns.timer` ile yayımı açın. Traefik dosya sağlayıcısı
+   `/etc/dokploy/traefik/dynamic` dizinini izlemeli; `letsencrypt` HTTP doğrulaması ve Dokploy'un
+   `redirect-to-https` ara katmanı etkin olmalı. `web` girişindeki işletme istekleri aynı adresin
+   HTTPS sürümüne yönlendirilir.
+   `journalctl -u axamaz-dns.service` ve Traefik günlüklerinden sonuçları izleyin.
+6. Önce var olan bir işletmeyle HTTPS ve yönlendirmeyi sınayın, ardından yeni kayıt akışını devreye alın.
+   İstemci hedefin HTTPS üzerinden aynı işletmeyi döndürmesini bekler; iki dakika sonra yeniden deneme sunar.
+   Tek kullanımlık kayıt geçişi 10 dakika geçerlidir. Süre geçerse hesabı yeniden açmayın; işletmenin
+   `/login` adresini kullanın. Google için merkezi `https://aksatmaz.com/api/auth/google/callback` kaydı korunur.
+   Yerelde `http://isletmeadi.localhost:3000` kullanılabilir.
+
+Geri dönüşte zamanlayıcıyı durdurun, eski DNS hizmetini ve yedeklenen kayıtları doğrulayıp önceki
+yetkilendirmeyi geri yükleyin. Eski hizmeti önbellek süreleri bitmeden kapatmayın. Üretilen tek
+Traefik dosyası `axamaz-tenants.yml` olup ana site kurallarını değiştirmez.
+
 ### 3.3 Port planı
 
 | Port | Erişim |

@@ -1,6 +1,7 @@
 'use client'
 
-import React, { Suspense, useState } from 'react'
+import React, { Suspense, useEffect, useState } from 'react'
+import { submitPanelTransfer } from '@/lib/panel-transfer'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ThemeToggle } from '../theme-provider'
@@ -21,6 +22,10 @@ function GoogleIcon() {
 function mapOAuthError(code: string | null): string {
   if (!code) return ''
   switch (code) {
+    case 'oturum_gecersiz':
+      return 'Otomatik girişin süresi doldu veya bağlantı kullanıldı. Lütfen giriş yapın.'
+    case 'isletme_yetkisi_yok':
+      return 'Bu işletmeye giriş yetkiniz yok.'
     case 'google_yapilandirilmamis':
       return 'Google ile giriş bu sunucuda henüz yapılandırılmamış. Lütfen e-posta ve şifrenizle giriş yapın.'
     case 'google_iptal':
@@ -42,6 +47,14 @@ function LoginFormContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { refreshUser } = useAuth()
+
+  useEffect(() => {
+    const code = /^#aktar=([\w-]{43})$/.exec(window.location.hash)?.[1]
+    if (!code) return
+    window.history.replaceState(null, '', '/login')
+    setLoading(true)
+    submitPanelTransfer(window.location.origin, code)
+  }, [])
 
   const oauthError = mapOAuthError(searchParams.get('error'))
   const visibleError = error || oauthError

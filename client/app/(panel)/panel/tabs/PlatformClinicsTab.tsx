@@ -1,27 +1,19 @@
 'use client'
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { IMaskInput } from 'react-imask'
+import { businessLabel, BUSINESS_SUFFIX } from '@/lib/business-address'
+import { useAddressCheck } from '@/lib/use-address-check'
+import depth from '@/styles/clinic-depth.module.css'
 import ConfirmModal from '../../../admin/components/ConfirmModal'
 // import N8nMetaWhatsAppCard from '../../../admin/components/N8nMetaWhatsAppCard'
 import PlatformSystemPrompts from './PlatformSystemPrompts'
 import styles from './PlatformClinicsTab.module.css'
 
-type Clinic = { id: string; name: string; hostname: string; domains?: string[]; businessTemplate?: 'general' | 'dental_clinic'; isActive?: boolean; planId?: 'demo' | 'pro' | 'kurumsal'; planStatus?: 'trial' | 'active' | 'past_due' | 'canceled' | 'expired'; maxUsers?: number; trialEndsAt?: string | null }; type Test = { id: string; kind: string; status: string; message: string | null; revision: number; expiresAt?: string }; type State = { configured: boolean; enabled: boolean; revision: number; health: string; test: Test | null; tests?: Test[]; config?: Record<string, unknown> }; type Integrations = { phone: State; sms: State; smtp: State; connection: { ip: string; port: number; protocol: string } }; type Wa = { connectionState: string; expectedPhone: string | null; linkedPhone?: string | null; numberVerifiedAt: string | null; enabled?: boolean; setupStatus?: string }
+type Clinic = { id: string; name: string; hostname: string; domains?: string[]; addressReview?: boolean; businessTemplate?: 'general' | 'dental_clinic'; isActive?: boolean; planId?: 'demo' | 'pro' | 'kurumsal'; planStatus?: 'trial' | 'active' | 'past_due' | 'canceled' | 'expired'; maxUsers?: number; trialEndsAt?: string | null }
+type Test = { id: string; kind: string; status: string; message: string | null; revision: number; expiresAt?: string }; type State = { configured: boolean; enabled: boolean; revision: number; health: string; test: Test | null; tests?: Test[]; config?: Record<string, unknown> }; type Integrations = { phone: State; sms: State; smtp: State; connection: { ip: string; port: number; protocol: string } }; type Wa = { connectionState: string; expectedPhone: string | null; linkedPhone?: string | null; numberVerifiedAt: string | null; enabled?: boolean; setupStatus?: string }
 type PlatformUpgradeRequest = { id: string; clinicId?: string | null; clinicName?: string | null; companyName?: string | null; contactName?: string | null; contactEmail?: string | null; contactPhone?: string | null; requestType: string; requestedPlan?: string | null; status: string; notes?: string | null; createdAt?: string }
 const UPGRADE_TYPE_TR: Record<string, string> = { pro_upgrade: 'Pro Paket Geçişi', whatsapp: 'WhatsApp Asistanı Talebi', inbound_call: 'Gelen Arama Asistanı Talebi', outbound_call: 'Giden Arama Asistanı Talebi', kurumsal_lead: 'Kurumsal Paket Başvurusu' }
 const UPGRADE_STATUS_TR: Record<string, string> = { pending: 'Bekliyor', contacted: 'İletişime Geçildi', approved: 'Onaylandı', rejected: 'Reddedildi' }
-const slugifyHostLabel = (raw: string) =>
-  raw
-    .toLowerCase()
-    .replace(/ğ/g, 'g')
-    .replace(/ü/g, 'u')
-    .replace(/ş/g, 's')
-    .replace(/ı/g, 'i')
-    .replace(/ö/g, 'o')
-    .replace(/ç/g, 'c')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48)
 type GeminiKeyInfo = { configured: boolean; source: 'clinic' | 'shared' | 'missing'; last4: string | null; updatedAt: string | null; conflict?: boolean }
 type ClinicAdmin = { id: string; email: string; name: string; phone: string | null; role: string; active: boolean; isPlatformAdmin: boolean; createdAt: string }
 type ClinicAdminInvite = { id: string; email: string; name: string; role: string; status: string; expiresAt: string; createdAt: string }
@@ -118,6 +110,8 @@ function Step({ complete, title, detail, action, disabled, onClick, onCancel, al
 
 export default function PlatformClinicsTab() {
   const [clinics, setClinics] = useState<Clinic[]>([]), [selected, setSelected] = useState<string | null>(null), [ints, setInts] = useState<Integrations | null>(null), [wa, setWa] = useState<Wa | null>(null), [geminiKey, setGeminiKey] = useState<GeminiKeyInfo | null>(null), [geminiKeyInput, setGeminiKeyInput] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [error, setError] = useState(''), [name, setName] = useState(''), [host, setHost] = useState(''), [hostTouched, setHostTouched] = useState(false), [businessTemplate, setBusinessTemplate] = useState<'general' | 'dental_clinic'>('general'), [sourceClinicId, setSourceClinicId] = useState(''), [zone, setZone] = useState('Europe/Istanbul'), [waPhone, setWaPhone] = useState(''), [qr, setQr] = useState<string | null>(null)
+  const managed = host.endsWith(BUSINESS_SUFFIX)
+  const addressCheck = useAddressCheck(managed ? host.slice(0, -BUSINESS_SUFFIX.length) : '')
   const [editBusinessName, setEditBusinessName] = useState(''), [editBusinessTemplate, setEditBusinessTemplate] = useState<'general' | 'dental_clinic'>('general'), [newDomainHost, setNewDomainHost] = useState(''), [makePrimaryDomain, setMakePrimaryDomain] = useState(false)
   const [clinicAdmins, setClinicAdmins] = useState<ClinicAdmin[]>([]), [adminInvites, setAdminInvites] = useState<ClinicAdminInvite[]>([]), [adminSmtp, setAdminSmtp] = useState<{ ready: boolean; message: string }>({ ready: false, message: '' }), [adminMode, setAdminMode] = useState<'seed' | 'invite'>('seed'), [adminForm, setAdminForm] = useState({ name: '', email: '', password: '', phone: '' })
   const [confirmFreezeClinic, setConfirmFreezeClinic] = useState<Clinic | null>(null), [confirmFreezeAdmin, setConfirmFreezeAdmin] = useState<ClinicAdmin | null>(null), [confirmRemoveKey, setConfirmRemoveKey] = useState(false)
@@ -454,14 +448,15 @@ export default function PlatformClinicsTab() {
               const val = e.target.value
               setName(val)
               if (!hostTouched) {
-                const slug = slugifyHostLabel(val)
-                setHost(slug ? `${slug}.aksatmaz.com` : '')
+                const slug = businessLabel(val)
+                setHost(slug ? slug + BUSINESS_SUFFIX : '')
               }
             }}
           />
         </Field>
-        <Field label="Hostname / alan adı" help="Varsayılan: <ad>.aksatmaz.com veya özel alan adı">
+        <Field label="İşletme web adresi" help={managed ? addressCheck.message : 'İşletme adresi veya özel alan adı'}>
           <input
+            className={depth.input}
             required
             placeholder="isletme.aksatmaz.com"
             value={host}
@@ -501,7 +496,7 @@ export default function PlatformClinicsTab() {
           </select>
         </Field>
         <Field label="Saat dilimi"><input value={zone} onChange={e => setZone(e.target.value)} /></Field>
-        <button className={styles.button} disabled={busy}>İşletmeyi oluştur</button>
+        <button className={styles.button} disabled={busy || (managed && !addressCheck.available)}>İşletmeyi oluştur</button>
       </form>
     </section>
     {notice && <div className={styles.notice}>{notice}</div>}
@@ -518,6 +513,9 @@ export default function PlatformClinicsTab() {
               <div>
                 <strong>{c.name}</strong>
                 <small>{hostSummary}</small>
+                {c.addressReview && (
+                  <span className={depth.badge}>Adres alınamadı. Bağlı Alan Adları bölümünden yeni adres seçin.</span>
+                )}
               </div>
               <div className={styles.rowMeta}>
                 <span className={styles.badgePlatform}>

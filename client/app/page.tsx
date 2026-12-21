@@ -1,9 +1,6 @@
-'use client'
-
-import dynamic from 'next/dynamic'
-
-const HomeClient = dynamic(() => import('./HomeClient'), { ssr: false })
+import HomeClient from './HomeClient'
+import BusinessGate from './BusinessGate'
 
 export default function Home() {
-  return <HomeClient />
+  return <BusinessGate><HomeClient /></BusinessGate>
 }

@@ -1,0 +1,16 @@
+[Unit]
+Description=Publish Aksatmaz business DNS records and Traefik routes
+After=network-online.target docker.service named.service
+ConditionPathExists=/etc/bind/axamaz.base
+ConditionPathExists=/var/lib/bind/db.aksatmaz.com
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/axamaz-dns.env
+ExecStart=/usr/bin/python3 -B /opt/axamaz-dns/sync_tenant_dns.py
+TimeoutStartSec=120
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/bind /etc/dokploy/traefik/dynamic

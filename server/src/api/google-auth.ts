@@ -3,7 +3,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { SignJWT, jwtVerify } from 'jose'
 import { and, desc, eq, gt, or, sql } from 'drizzle-orm'
 import { db } from '../db/client'
-import { clinicMemberships, clinics, oauthStates, users } from '../db/schema'
+import { authOtpChallenges, clinicMemberships, clinics, oauthStates, users } from '../db/schema'
+import { newPanelTransfer } from '../tenancy/transfer'
 import { createSession } from '../db/repositories/users'
 import { ensurePlatformAdminMembership, getActiveMembership } from '../db/repositories/tenancy'
 import { signToken } from '../middleware/auth'
@@ -136,7 +137,7 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
     }
   })
 
-  .get('/start', async ({ query, request, set }) => {
+  .get('/start', async ({ query, request, cookie, set }) => {
     const clientId = (process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim()
     const clientSecret = (process.env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim()
     if (!clientId || !clientSecret) {
@@ -161,8 +162,17 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
     const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url')
     const expiresAt = new Date(Date.now() + 10 * 60_000)
 
+    const originHost = hostnameFromRequest(request)
+    if (!isSharedAppHostname(originHost)) {
+      const tenant = await findTenantByHostname(originHost)
+      if (!tenant || tenant.isActive === false) return redirect302(set, '/login?error=isletme_yetkisi_yok')
+      cookie.google_login.set({
+        value: state, httpOnly: true, sameSite: 'lax', secure: isHttpsRequest(request), path: '/', maxAge: 660,
+      })
+    }
     await db.insert(oauthStates).values({
       state,
+      originHost,
       mode,
       planId: plan,
       redirectAfter,
@@ -276,13 +286,17 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
       .where(or(eq(users.googleSub, googleSub), sql`lower(${users.email}) = ${cleanEmail}`))
       .limit(1)
 
+    const reqHost = storedState.originHost || hostnameFromRequest(request)
+    const tenantLogin = !isSharedAppHostname(reqHost)
+    const hostTenant = await findTenantByHostname(reqHost)
+    if (tenantLogin && (!hostTenant || !existingUser || hostTenant.isActive === false)) {
+      return redirect302(set, '/login?error=isletme_yetkisi_yok')
+    }
     if (existingUser) {
       if (!existingUser.active) {
         return redirect302(set, '/login?error=hesap_askida')
       }
 
-      const reqHost = hostnameFromRequest(request)
-      const hostTenant = await findTenantByHostname(reqHost)
       let targetClinicId: string | null = null
       let targetRole = 'yonetici'
 
@@ -341,6 +355,16 @@ export const googleAuthPlugin = new Elysia({ prefix: '/api/auth/google' })
           })
           .where(eq(users.id, existingUser.id))
 
+        if (tenantLogin && reqHost !== hostnameFromRequest(request)) {
+          const transfer = newPanelTransfer(reqHost, existingUser.id, targetClinicId, plan, {
+            channel: 'google', proof: storedState.state,
+          })
+          await db.insert(authOtpChallenges).values(transfer.row)
+          const origin = process.env.NODE_ENV !== 'production' && reqHost.endsWith('.localhost')
+            ? `http://${reqHost}:${new URL(redirectUri).port || '3000'}` : `https://${reqHost}`
+          set.headers['cache-control'] = 'no-store'
+          return redirect302(set, `${origin}/login#aktar=${transfer.code}`)
+        }
         const jti = randomUUID()
         const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000)
         await createSession({

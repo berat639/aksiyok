@@ -24,6 +24,15 @@ const ROLE_ROUTES: Record<string, string[]> = {
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
 
+  if (pathname === '/kayit') {
+    const host = req.headers.get('host')?.split(':')[0]?.toLowerCase()
+    const local = process.env.NODE_ENV !== 'production' && host?.endsWith('.localhost')
+    if (local || (host?.endsWith('.aksatmaz.com') && !['www.aksatmaz.com', 'app.aksatmaz.com', 'panel.aksatmaz.com'].includes(host))) {
+      const origin = local ? `http://localhost:${req.nextUrl.port || '3000'}` : 'https://aksatmaz.com'
+      return NextResponse.redirect(new URL(`/kayit${req.nextUrl.search}`, origin))
+    }
+  }
+
   if (pathname === '/login' || pathname === '/kayit' || pathname.startsWith('/kayit/') || pathname.startsWith('/api/')) {
     return NextResponse.next()
   }
@@ -68,5 +77,5 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/admin/:path*', '/panel/:path*', '/yonetici/:path*', '/calisan/:path*', '/hekim/:path*', '/host/:path*', '/shift/:path*', '/bildirimler/:path*', '/profil/:path*', '/login'],
+  matcher: ['/admin/:path*', '/panel/:path*', '/yonetici/:path*', '/calisan/:path*', '/hekim/:path*', '/host/:path*', '/shift/:path*', '/bildirimler/:path*', '/profil/:path*', '/login', '/kayit'],
 }
