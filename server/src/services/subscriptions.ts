@@ -27,7 +27,6 @@ export interface PlanDefinition {
   adminOnlyUsers: boolean
   allowedTabs: string[]
   features: PlanFeatures
-  dailyAiCallLimit: number
 }
 
 export interface ClinicEntitlements {
@@ -45,7 +44,6 @@ export interface ClinicEntitlements {
   isReadOnly: boolean
   allowedTabs: string[]
   features: PlanFeatures
-  dailyAiCallLimit: number
   iyzicoConfigured: boolean
 }
 
@@ -71,7 +69,6 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       vipAssistant: false,
       customGeminiKey: false,
     },
-    dailyAiCallLimit: 30,
   },
   pro: {
     id: 'pro',
@@ -94,7 +91,6 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       vipAssistant: true,
       customGeminiKey: false,
     },
-    dailyAiCallLimit: 500,
   },
   kurumsal: {
     id: 'kurumsal',
@@ -117,7 +113,6 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       vipAssistant: true,
       customGeminiKey: true,
     },
-    dailyAiCallLimit: 10000,
   },
 }
 
@@ -322,7 +317,6 @@ export function computeClinicEntitlements(input: {
     isReadOnly,
     allowedTabs: [...planDef.allowedTabs],
     features: { ...planDef.features },
-    dailyAiCallLimit: planDef.dailyAiCallLimit,
     iyzicoConfigured: input.iyzicoConfigured ?? isIyzicoConfigured(),
   }
 }

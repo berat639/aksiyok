@@ -245,7 +245,7 @@ export default function Home() {
               : r.status === 403
                 ? 'Deneme süreniz veya paket yetkiniz sona erdi. Devam etmek için yönetici panelinden Pro pakete geçebilirsiniz.'
                 : r.status === 429
-                  ? 'Günlük yapay zeka görüşme kotanız doldu. Lütfen daha sonra tekrar deneyin veya paketinizi yükseltin.'
+                  ? 'Çok fazla istek gönderildi. Lütfen kısa bir süre sonra tekrar deneyin.'
                   : 'Sesli oturum başlatılamadı.',
           )
         }

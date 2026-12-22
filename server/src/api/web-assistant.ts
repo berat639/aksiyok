@@ -3,7 +3,7 @@ import { GoogleGenAI } from '@google/genai'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/client'
 import { clinics } from '../db/schema'
-import { getDailyAiCallCount, recordAiTokenUsage } from '../db/repositories/ai-usage'
+import { recordAiTokenUsage } from '../db/repositories/ai-usage'
 import { getGreeting } from '../db/repositories/settings'
 import { getPreWarmedRagContext } from '../rag'
 import { buildSystemPrompt } from '../services/assistant-config'
@@ -30,7 +30,7 @@ async function resolveAssistantClinicId(request: Request): Promise<string | null
   return null
 }
 
-async function checkAssistantQuota(
+async function checkAssistantAccess(
   clinicId: string,
   set: { status?: number | string },
 ): Promise<{ error: string; upgradeRequired?: boolean } | null> {
@@ -40,14 +40,6 @@ async function checkAssistantQuota(
     return {
       error: '7 günlük ücretsiz deneme süreniz sona erdi. Devam etmek için Pro pakete geçin.',
       upgradeRequired: true,
-    }
-  }
-
-  const todayCalls = await getDailyAiCallCount(clinicId)
-  if (todayCalls >= entitlements.dailyAiCallLimit) {
-    set.status = 429
-    return {
-      error: 'Günlük yapay zekâ görüşme kotasına ulaşıldı.',
     }
   }
 
@@ -62,7 +54,7 @@ export const webAssistantPlugin = new Elysia({ prefix: '/api/web-assistant' })
       return { error: 'Bu alan adı için aktif işletme bulunamadı.' }
     }
 
-    const blocked = await checkAssistantQuota(clinicId, set)
+    const blocked = await checkAssistantAccess(clinicId, set)
     if (blocked) return blocked
 
     let apiKey: string
@@ -119,7 +111,7 @@ export const webAssistantPlugin = new Elysia({ prefix: '/api/web-assistant' })
       return { error: 'Bu alan adı için aktif işletme bulunamadı.' }
     }
 
-    const blocked = await checkAssistantQuota(clinicId, set)
+    const blocked = await checkAssistantAccess(clinicId, set)
     if (blocked) return blocked
 
     const b = (body || {}) as {

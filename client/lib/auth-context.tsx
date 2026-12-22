@@ -28,7 +28,6 @@ export interface ClinicEntitlements {
     vipAssistant: boolean
     customGeminiKey: boolean
   }
-  dailyAiCallLimit: number
   iyzicoConfigured: boolean
 }
 
