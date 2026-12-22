@@ -13,6 +13,9 @@ export async function buildToolDeclarations(direction: string = 'inbound'): Prom
 
   // Build randevuOlustur fields from flow (zero hardcoded fields)
   const flow = await getActiveFlow(direction)
+  const hasWebLocationAction = Boolean(
+    direction === 'web' && flow?.nodes?.some(n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'send_web_location'),
+  )
   let fieldProps: Record<string, unknown> = {}
   let fieldRequired: string[] = []
 
@@ -213,11 +216,32 @@ export async function buildToolDeclarations(direction: string = 'inbound'): Prom
         required: ['telefon', 'not'],
       },
     },
-    {
-      name: 'whatsappKonumGonder',
-      description: 'Telefon görüşmesindeki kişi konumu, adresi veya yol tarifini WhatsApp üzerinden istediğinde çağır. Konumu arayan telefon numarasına gönderir. Başarılı araç sonucundan önce gönderildiğini söyleme.',
-      parameters: { type: Type.OBJECT, properties: {} },
-    },
+    ...(direction === 'web'
+      ? hasWebLocationAction
+        ? [
+            {
+              name: 'whatsappKonumGonder',
+              description:
+                'Müşteri konumu WhatsApp üzerinden göndermeni açıkça istediğinde, alıcı telefon numarasını ve gönderim onayını aldıktan sonra çağır. Birden fazla şube varsa müşterinin seçtiği şubeyi belirt. Müşteri yalnızca adres veya yol tarifi sorduysa bu aracı çağırma, kayıtlı adresi söyle. Başarılı araç sonucundan önce gönderildiğini söyleme.',
+              parameters: {
+                type: Type.OBJECT,
+                properties: {
+                  telefon: { type: Type.STRING, description: 'Konumun gönderileceği müşterinin telefon numarası' },
+                  sube: { type: Type.STRING, description: 'Birden fazla şube varsa müşterinin seçtiği şube adı (tek şube varsa boş bırakılabilir)' },
+                  onay: { type: Type.BOOLEAN, description: 'Müşterinin bu telefon numarasına WhatsApp ile konum gönderilmesine açık onayı (true olmalıdır)' },
+                },
+                required: ['telefon', 'onay'],
+              },
+            },
+          ]
+        : []
+      : [
+          {
+            name: 'whatsappKonumGonder',
+            description: 'Telefon görüşmesindeki kişi konumu, adresi veya yol tarifini WhatsApp üzerinden istediğinde çağır. Konumu arayan telefon numarasına gönderir. Başarılı araç sonucundan önce gönderildiğini söyleme.',
+            parameters: { type: Type.OBJECT, properties: {} },
+          },
+        ]),
     {
       name: 'aramaAktar',
       description: 'Aramayı aktif Flow Builder işlem düğümünde tanımlanan yetkili hedefe aktarır. Hedef numarayı tahmin etme veya örnek numara kullanma.',

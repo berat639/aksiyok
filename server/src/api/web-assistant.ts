@@ -150,9 +150,11 @@ export const webAssistantPlugin = new Elysia({ prefix: '/api/web-assistant' })
       }
     }
     try {
-      const { businessProfileContext } = await import('../services/business-profile')
-      const profileContext = await businessProfileContext(clinicId)
-      if (profileContext) systemInstruction += `\n\n${profileContext}`
+      const { BUSINESS_PROFILE_MARKER, businessProfileContext } = await import('../services/business-profile')
+      if (!systemInstruction.includes(BUSINESS_PROFILE_MARKER)) {
+        const profileContext = await businessProfileContext(clinicId)
+        if (profileContext) systemInstruction += `\n\n${profileContext}`
+      }
     } catch (err) {
       console.error('[WebAssistant] Genel işletme bilgileri okunamadı:', err)
       set.status = 503
@@ -169,52 +171,107 @@ export const webAssistantPlugin = new Elysia({ prefix: '/api/web-assistant' })
           }))
       : []
 
-    const contents = [
+    const contents: Array<Record<string, unknown>> = [
       ...safeHistory,
       {
-        role: 'user' as const,
+        role: 'user',
         parts: [{ text: message }],
       },
     ]
 
     try {
-      const ai = await getGeminiClient(clinicId)
+      const [ai, webTools] = await Promise.all([
+        getGeminiClient(clinicId),
+        (async () => {
+          const { hasWebLocationAction } = await import('../services/voice-whatsapp')
+          if (!(await hasWebLocationAction(clinicId))) return []
+          const { buildToolDeclarations } = await import('../services/assistant-tool-declarations')
+          const allTools = await buildToolDeclarations('web')
+          return allTools.filter(tool => tool.name === 'whatsappKonumGonder')
+        })().catch(() => []),
+      ])
       const models = resolveWhatsAppTextModelCandidates(process.env.GEMINI_TEXT_MODEL)
-      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | undefined
-      let lastErr: unknown
-      for (const model of models) {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 25_000)
-        try {
-          response = await ai.models.generateContent({
-            model,
-            contents,
-            config: {
-              systemInstruction,
-              abortSignal: controller.signal,
+      let activeModelIdx = 0
+      let finalReply = ''
+      let promptTokensTotal = 0
+      let responseTokensTotal = 0
+      let totalTokensTotal = 0
+
+      for (let round = 0; round < 4; round++) {
+        let response: Awaited<ReturnType<typeof ai.models.generateContent>> | undefined
+        let lastErr: unknown
+        for (let i = activeModelIdx; i < models.length; i++) {
+          const model = models[i]!
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 25_000)
+          try {
+            response = await ai.models.generateContent({
+              model,
+              contents: contents as any,
+              config: {
+                systemInstruction,
+                tools: webTools.length > 0 ? [{ functionDeclarations: webTools }] : undefined,
+                abortSignal: controller.signal,
+              },
+            })
+            activeModelIdx = i
+            break
+          } catch (err) {
+            lastErr = err
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        if (!response) throw lastErr instanceof Error ? lastErr : new Error('Yanıt alınamadı')
+
+        const usage = response.usageMetadata
+        promptTokensTotal += usage?.promptTokenCount ?? 0
+        responseTokensTotal += usage?.candidatesTokenCount ?? 0
+        totalTokensTotal += usage?.totalTokenCount ?? 0
+
+        const functionCalls = response.functionCalls ?? []
+        if (functionCalls.length === 0) {
+          finalReply = (response.text || '').trim()
+          break
+        }
+
+        const candidateParts = (response.candidates?.[0]?.content?.parts ?? []) as Array<Record<string, unknown>>
+        contents.push({
+          role: 'model',
+          parts:
+            candidateParts.length > 0
+              ? candidateParts.map(part => ({ ...part }))
+              : functionCalls.map(call => ({ functionCall: { name: call.name, args: call.args ?? {} } })),
+        })
+
+        const functionResponses: Array<Record<string, unknown>> = []
+        const { executeWebLocationSend } = await import('../services/voice-whatsapp')
+        for (const call of functionCalls) {
+          const result =
+            call.name === 'whatsappKonumGonder'
+              ? await executeWebLocationSend((call.args as Record<string, unknown>) || {}, clinicId)
+              : { success: false, message: 'Bu işlem desteklenmiyor.' }
+          functionResponses.push({
+            functionResponse: {
+              ...(call.id ? { id: call.id } : {}),
+              name: call.name || '',
+              response: result,
             },
           })
-          break
-        } catch (err) {
-          lastErr = err
-        } finally {
-          clearTimeout(timer)
         }
+        contents.push({ role: 'user', parts: functionResponses })
       }
-      if (!response) throw lastErr instanceof Error ? lastErr : new Error('Yanıt alınamadı')
 
-      const reply = (response.text || '').trim()
-      const usage = response.usageMetadata
       await recordAiTokenUsage({
         clinicId,
         source: 'web_text',
-        promptTokens: usage?.promptTokenCount ?? 0,
-        responseTokens: usage?.candidatesTokenCount ?? 0,
-        totalTokens: usage?.totalTokenCount ?? 0,
+        promptTokens: promptTokensTotal,
+        responseTokens: responseTokensTotal,
+        totalTokens: totalTokensTotal,
         callCount: 1,
       })
 
-      return { reply }
+      return { reply: finalReply }
     } catch (err) {
       console.error('[WebAssistant] Metin yanıtı üretilemedi:', err instanceof Error ? err.message : 'unknown')
       set.status = 502

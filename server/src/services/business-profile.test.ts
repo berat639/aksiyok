@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { formatBusinessProfile, isBusinessProfile, type BusinessProfile } from './business-profile'
+import { BUSINESS_PROFILE_FLOW_RULE, formatBusinessProfile, isBusinessProfile, type BusinessProfile } from './business-profile'
 
 const hours = Array.from({ length: 7 }, (_, index) => ({
   open: index < 5,
@@ -40,5 +40,11 @@ describe('genel işletme bilgileri', () => {
     expect(isBusinessProfile({ ...profile, hours: [{ open: true, ranges: [] }] })).toBe(false)
     expect(isBusinessProfile({ ...profile, hours: [{ open: true, ranges: [{ start: '09:00', end: '14:00' }, { start: '13:00', end: '18:00' }] }, ...hours.slice(1)] })).toBe(false)
     expect(isBusinessProfile({ ...profile, extraBusinesses: [{ ...profile.extraBusinesses![0], name: '' }] })).toBe(false)
+  })
+
+  test('adres ve yol tarifi sorulduğunda kayıtlı tarifi kullanır ve yalnızca bilgi soranı randevuya yönlendirmez', () => {
+    expect(BUSINESS_PROFILE_FLOW_RULE).toContain('Tam Adres Tarifi')
+    expect(BUSINESS_PROFILE_FLOW_RULE).toContain('Yalnızca bilgi isteyen kişiye yanıt verdikten sonra bekle')
+    expect(BUSINESS_PROFILE_FLOW_RULE).toContain('ancak müşteri randevu talebinde bulunduğunda başla')
   })
 })

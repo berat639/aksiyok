@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Building2, Camera, CheckCircle2, Clock, Loader2, MapPin, Navigation, Plus, Save, Trash2 } from 'lucide-react'
+import { Building2, Camera, CheckCircle2, Clock, Loader2, MapPin, Plus, Save, Trash2 } from 'lucide-react'
 import {
   calendarEnvelope,
   emptyBusinessProfile,
@@ -160,7 +160,7 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
     if (updated && Object.keys(issues).length) setIssues(validateExtraBusiness(updated))
   }
 
-  const updateActive = (patch: Partial<Pick<ExtraBusiness, 'name' | 'location' | 'addressDirections' | 'hours'>>) => {
+  const updateActive = (patch: Partial<Pick<ExtraBusiness, 'name' | 'location' | 'hours'>>) => {
     if (isPrimary) updatePrimary(patch)
     else updateExtra(activeExtra.id, patch)
   }
@@ -384,7 +384,7 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
       </div>
 
       <div className={s.genelGrid}>
-        {/* Sol Sütun: İşletme Adı/Kategori + Çalışma Saatleri + Tam Adres Tarifi */}
+        {/* Sol Sütun: İşletme Adı/Kategori + Çalışma Saatleri */}
         <div className={s.genelCol}>
           <section className={s.genelCard}>
             <header className={s.genelCardHead}>
@@ -460,35 +460,6 @@ export default function GenelBilgilerSection({ scope, onSaved }: { scope: string
             {issues.hours && <p className={s.error}>{issues.hours}</p>}
           </section>
 
-          <section className={s.genelCard}>
-            <header className={s.genelCardHead}>
-              <div className={s.genelCardTitleGroup}>
-                <span className={`${s.genelIconChip} ${s.genelChipAmber}`} aria-hidden="true">
-                  <Navigation size={17} strokeWidth={2.3} color="#ffffff" />
-                </span>
-                <div className={s.genelCardTitleRow}>
-                  <label className={s.genelCardTitle} htmlFor="isletme-adres-tarifi">Tam Adres Tarifi</label>
-                  <InfoTooltip title="Tam Adres Tarifi" glyph="?">
-                    Bina, kat, daire ve giriş tarifini yazın; asistan müşterilere yol tarifi verirken bunu kullanır.
-                  </InfoTooltip>
-                </div>
-              </div>
-            </header>
-            <div className={s.field}>
-              <div className={s.fieldBox} style={{ alignItems: 'flex-start' }}>
-                <textarea
-                  id="isletme-adres-tarifi"
-                  aria-label="Tam Adres Tarifi"
-                  className={s.fieldTextarea}
-                  value={activeUnit.addressDirections}
-                  maxLength={600}
-                  placeholder="ör. Yıldızevler Mah. 712. Sk. No:5 Kat:4 Daire:8, Çankaya/Ankara. Eczanenin yanındaki girişten asansörle 4. kat."
-                  onChange={(e) => updateActive({ addressDirections: e.target.value })}
-                />
-              </div>
-              <p className={s.helper}>Bina, kat, daire ve giriş tarifini yazın; asistan müşterilere yol tarifi verirken bunu kullanır.</p>
-            </div>
-          </section>
         </div>
 
         {/* Sağ Sütun: Tam Boy İşletme Konumu ve Google Harita */}

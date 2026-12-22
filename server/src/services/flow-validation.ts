@@ -17,6 +17,7 @@ export const EXECUTABLE_ACTIONS = new Set([
   'end_call',
   'send_wa_message',
   'send_wa_location',
+  'send_web_location',
   'save_record',
   'webhook',
   'set_variable',
@@ -131,7 +132,11 @@ export function validateConversationFlow(nodes: FlowNode[], edges: FlowEdge[]): 
     for (const node of nodes) {
       const isGlobalTrigger =
         node.type === 'ACTION' &&
-        Boolean(node.data.triggerKeywords || (node.data.eventTrigger && FLOW_EVENT_TRIGGERS.has(node.data.eventTrigger)))
+        Boolean(
+          node.data.action === 'send_web_location' ||
+            node.data.triggerKeywords ||
+            (node.data.eventTrigger && FLOW_EVENT_TRIGGERS.has(node.data.eventTrigger)),
+        )
       if (!isGlobalTrigger && !reached.has(node.id)) {
         issues.push({ nodeId: node.id, level: 'warning', message: 'Bu adım karşılama adımından sonra kullanılmıyor.' })
       }

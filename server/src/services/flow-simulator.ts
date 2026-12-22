@@ -88,6 +88,7 @@ const ACTION_LABELS: Record<string, string> = {
   end_call: '👋 Bilgi Ver ve Görüşmeyi Bitir',
   transfer_call: '📞 Aramayı Yetkiliye Aktar',
   transfer: '📞 Canlı Desteğe Aktar',
+  send_web_location: '📍 Konum bilgisi gönder',
   send_wa_location: '📍 WhatsApp’tan Konum Gönder',
   send_wa_message: '📱 WhatsApp Mesajı Gönder',
   save_record: '💾 Veritabanına Kaydet',
@@ -332,7 +333,7 @@ async function runStep(req: FlowSimulationRequest, clinicId: string | undefined)
   const usedKnowledgeTitles: string[] = []
 
   const ai = await getGeminiClient(clinicId).catch(() => null)
-  const modelName = process.env.GEMINI_SIMULATION_MODEL || 'gemini-3.8-flash'
+  const modelName = process.env.GEMINI_SIMULATION_MODEL || process.env.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite'
 
   const userMessage = (req.userMessage || '').trim()
   let followupPrompt: string | undefined
@@ -546,8 +547,27 @@ Görev:
   const greetingText = await resolveGreeting(direction)
 
   let startedFromStartNode = false
+  let addressInfoOnly = false
+  const hasWebLocationNode = direction === 'web' && nodes.some(n => n.type === 'ACTION' && n.data?.action === 'send_web_location')
+  if (direction === 'web' && userMessage && !req.manualBranch && !req.skipReply) {
+    const activeStart = currId ? nodeMap.get(currId) : undefined
+    const isStartOrIdle = !activeStart || activeStart.type === 'START'
+    const isPureLocationInquiry =
+      /(neredesiniz|nerde(siniz)?|adres(iniz)?|yol\s*tarif|konum(unuz)?|nas[ıi]l\s*gel)/i.test(userMessage) &&
+      !/randevu/i.test(userMessage)
+    if (isStartOrIdle && isPureLocationInquiry) {
+      addressInfoOnly = true
+      stoppedNode = activeStart
+      logs.push({
+        role: 'system',
+        text: hasWebLocationNode
+          ? '📍 Adres/konum sorusu algılandı: Kayıtlı adres tarifi doğrudan paylaşılır; müşteri WhatsApp gönderimi isterse telefon ve onay alınır (randevu akışı başlatılmaz).'
+          : '📍 Adres/konum sorusu algılandı: Kayıtlı adres tarifi doğrudan paylaşılır (randevu akışı başlatılmaz).',
+      })
+    }
+  }
 
-  for (let guard = 0; guard < nodes.length + 4; guard++) {
+  for (let guard = 0; !addressInfoOnly && guard < nodes.length + 4; guard++) {
     if (!currId) break
     const node = nodeMap.get(currId)
     if (!node) break
@@ -753,7 +773,7 @@ Görev:
     if (act === 'save_patient_note' || act === 'notBirak') {
       return 'Notunuz kaydedildi ve yetkililere iletildi.'
     }
-    if (act === 'send_wa_location') {
+    if (act === 'send_wa_location' || act === 'send_web_location') {
       return 'İşletme konumumuz WhatsApp üzerinden telefonunuza gönderildi.'
     }
     if (act === 'send_wa_message' || act === 'send_sms') {
@@ -771,7 +791,11 @@ Görev:
   const triggeredActionSummary = triggeredActions.map(buildActionOutcomeText).filter(Boolean).join(' ')
 
   let stepInstruction = ''
-  if (stoppedNode?.type === 'START') {
+  if (addressInfoOnly) {
+    stepInstruction = hasWebLocationNode
+      ? 'Müşteri işletmenin adresini, konumunu veya yol tarifini sordu. Kayıtlı Tam Adres Tarifi veya adresi doğrudan söyle ve bekle. Randevu için ad, telefon veya tarih isteme. Eğer müşteri konumu WhatsApp üzerinden göndermeni açıkça istediyse alıcı telefon numarasını, birden fazla şube varsa şube seçimini ve gönderim onayını sor.'
+      : 'Müşteri yalnızca işletmenin adresini, konumunu veya yol tarifini sordu. Kayıtlı Tam Adres Tarifi veya adresi doğrudan söyle ve bekle. Randevu akışını başlatma; ad, telefon veya tarih isteme.'
+  } else if (stoppedNode?.type === 'START') {
     stepInstruction = `Yalnızca şu karşılama mesajını söyle: "${greetingText}". Karşılamayı söyledikten sonra DUR ve müşterinin konuşmasını bekle; başka soru sorma.`
   } else if (followupPrompt) {
     stepInstruction = followupPrompt
@@ -824,7 +848,7 @@ Görev:
       const simSystemRules = renderPromptTemplate(rawSimRules.trim() || DEFAULT_SIMULATOR_SYSTEM_RULES, {}).trim() || DEFAULT_SIMULATOR_SYSTEM_RULES
       const sysInstruction = `${simSystemRules}
 Bugünün tarihi: ${getTodayIso()}.
-${stoppedNode?.type === 'START' ? `Görüşme yeni başladı. Yalnızca şu karşılama mesajını söyle: "${greetingText}" ve müşterinin konuşmasını bekle; ek soru sorma.` : ''}
+${!addressInfoOnly && stoppedNode?.type === 'START' ? `Görüşme yeni başladı. Yalnızca şu karşılama mesajını söyle: "${greetingText}" ve müşterinin konuşmasını bekle; ek soru sorma.` : ''}
 ${ragContext ? `\nİŞLETME BİLGİ BANKASI (Eğer kullanıcı bir soru sorduysa bu bilgilerle yanıtla):\n${ragContext}\n` : ''}
 ${clinicInstructions ? `\nİŞLETME TALİMATLARI:\n${clinicInstructions}\n` : ''}
 ${flowPrompt}
@@ -876,7 +900,15 @@ SIRADAKİ ZORUNLU GÖREVİN: ${stepInstruction}`
   }
 
   // Fallback deterministic message if GEMINI_API_KEY is not active
-  if (startedFromStartNode && !userMessage) {
+  if (addressInfoOnly) {
+    const profileNote = await simulatorBusinessContext(clinicId, direction).catch(() => '')
+    logs.push({
+      role: 'ai',
+      text: profileNote
+        ? `🤖 AI Asistan: Kayıtlı adres ve konum bilgilerimiz paylaşıldı. Başka bir konuda yardımcı olabilir miyim?`
+        : `🤖 AI Asistan: Adres ve yol tarifi bilgisi kayıtlı değil; lütfen işletme ayarlarından adres veya tam adres tarifi ekleyin.`,
+    })
+  } else if (startedFromStartNode && !userMessage) {
     logs.push({ role: 'ai', text: `▶ Karşılama: "${greetingText}"` })
   }
   if (triggeredActionSummary) {

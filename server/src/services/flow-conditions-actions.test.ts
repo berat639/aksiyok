@@ -6,8 +6,10 @@ import {
   flowToPromptText,
   flowToToolFields,
   type ConversationFlow,
+  type FlowEdge,
   type FlowNode,
 } from '../db/repositories/flows'
+import { validateConversationFlow } from './flow-validation'
 import { buildFlowNodePrompt, FlowEngine } from './flow-engine'
 import { runFlowSimulationStep } from './flow-simulator'
 import { normalizeAppointmentDate, normalizeAppointmentTime } from './assistant-appointments'
@@ -688,5 +690,35 @@ describe('Diagram Conditions & Actions — Full End-to-End Verification', () => 
     const lowStep = await lowEngine.accept({ fields: { anket__memnuniyet_puani: '4' } })
     expect(lowStep.completed).toBeUndefined()
     expect(lowStep.next?.nodeId).toBe('act_low_score_note')
+  })
+
+  test('send_web_location bağımsız işlem olarak bağlantısız geçerlidir ve randevu adımına düşmeden derlenir', () => {
+    const nodes: FlowNode[] = [
+      { id: 'start', type: 'START', position: { x: 0, y: 0 }, data: { label: 'Karşılama' } },
+      { id: 'f1', type: 'FIELD', position: { x: 0, y: 120 }, data: { label: 'Ad Soyad', fieldName: 'musteri_adi', required: true } },
+      { id: 'end', type: 'END', position: { x: 0, y: 240 }, data: { label: 'Bitiş' } },
+      { id: 'web_loc', type: 'ACTION', position: { x: 280, y: 0 }, data: { label: 'Konum bilgisi gönder', action: 'send_web_location' } },
+    ]
+    const edges: FlowEdge[] = [
+      { id: 'e1', source: 'start', target: 'f1' },
+      { id: 'e2', source: 'f1', target: 'end' },
+    ]
+
+    const issues = validateConversationFlow(nodes, edges)
+    expect(issues).toEqual([])
+
+    const compiled = flowToPromptText({
+      id: 'web-loc-flow',
+      name: 'Web Akışı',
+      nodes,
+      edges,
+      isActive: true,
+      createdAt: '',
+      updatedAt: '',
+    })
+    expect(compiled).toContain('BAĞIMSIZ İŞLEM — KONUM BİLGİSİ GÖNDER')
+    expect(compiled).toContain('whatsappKonumGonder')
+    expect(compiled).toContain('randevu akışını başlatma')
+    expect(compiled).not.toContain('RANDEVU OLUŞTUR')
   })
 })

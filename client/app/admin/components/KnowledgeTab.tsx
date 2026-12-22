@@ -6,6 +6,7 @@ import ConfirmModal from './ConfirmModal'
 import InfoTooltip from './ui/InfoTooltip'
 import KnowledgeDocList, { PAGE_SIZES, type SortDir, type SortKey, type ViewMode } from './knowledge/KnowledgeDocList'
 import KnowledgeDocPreview from './knowledge/KnowledgeDocPreview'
+import AddressDirectionsCard from './knowledge/AddressDirectionsCard'
 import { useBackdropDismiss } from '../../../hooks/useBackdropDismiss'
 import { PhoneMaskedInput, normalizeTrPhone } from '@/lib/phone-mask'
 import { TERM_LABELS } from '@/lib/ui-glossary'
@@ -833,6 +834,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
           </div>
           <Segment value={flowDirection} onChange={setFlowDirection} label="Akış türü" options={flowOptions} />
         </div>
+        <AddressDirectionsCard onToast={showToast} />
         {whatsappLocked ? (
           <div className={s.lockedFlow}>
             <div className={s.row} aria-label="WhatsApp akış işlemleri">

@@ -180,6 +180,10 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
     }
   } catch { }
 
+  if (direction === 'web') {
+    parts.push('WEB BİLGİ TALEBİ: “Neredesiniz?”, “Nasıl gelirim?” ve “Konumunuz nerede?” gibi soruları kayıtlı adres veya tarifle yanıtla. Kayıtlı tarif yoksa mevcut adresi söyle, adres de yoksa eksik olduğunu belirt. Sadece bilgi sorulduğunda konu dışı uyarısı verme, randevu akışını başlatma ve kişisel bilgi isteme. WhatsApp ile gönderim yalnızca müşteri açıkça göndermeni istediğinde ve gönderim aracı kullanılabiliyorsa yapılabilir.')
+  }
+
   if (dynMeta?.hasDynamicTables && dynMeta.tablesSummary) {
     parts.push(
       `AKTİF VERİ TABLOLARI (CANLI VERİTABANI):\n${dynMeta.tablesSummary}\n- Link/URL, başlık veya kayıt sorularında Google veya harici internet araması KESİNLİKLE YAPMA; yalnızca veriTablosuSorgula ve canlı tablo bağlamını kullan. Eşleşen satır yoksa uydurma, bulunamadığını söyle.${dynMeta.hasPriceColumn ? ' Satırdaki Fiyat/Ücret değerini doğrudan paylaş.' : ''}`,
@@ -270,7 +274,7 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
       const waPauseAi = waActionRaw === 'pause_ai'
       const waCloseMsg = (waCloseMsgRaw?.trim() || DEFAULT_WHATSAPP_OFF_TOPIC_MESSAGE).trim()
       const inScopeSubject = dynMeta?.isNonDentalTenant
-        ? 'veri tabloları, ilan/kayıt bilgileri, hizmetler veya randevu'
+        ? 'adres ve yol tarifi, veri tabloları, ilan/kayıt bilgileri, hizmetler veya randevu'
         : 'işletme veya randevu'
       const scopeHint = dynMeta?.hasDynamicTables
         ? ' (Link, ürün/kayıt, fiyat ve tablo soruları kapsam içidir.)'
@@ -318,7 +322,7 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
       const closeMsg = closeMsgRaw?.trim() || DEFAULT_OFF_TOPIC_CLOSE_MESSAGE
       parts.push(
         dynMeta?.isNonDentalTenant
-          ? `${buildOffTopicPromptRule(strikes, closeMsg, isDentalTemplate)}\nNot: Veri tabloları, linkler, kayıt bilgileri, fiyatlar ve randevu talepleri kapsam içidir.`
+          ? `${buildOffTopicPromptRule(strikes, closeMsg, isDentalTemplate)}\nNot: İşletmenin adresi, yol tarifi, veri tabloları, linkler, kayıt bilgileri, fiyatlar ve randevu talepleri kapsam içidir.`
           : buildOffTopicPromptRule(strikes, closeMsg, isDentalTemplate),
       )
     } catch {

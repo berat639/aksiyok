@@ -1859,6 +1859,36 @@ const app = new Elysia()
     }
   })
 
+  .get('/api/admin/settings/address-directions', async ({ cookie, request }) => {
+    const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
+    const { hasClinicStaffPermission } = await import('./services/staff-invitations')
+    const { listAddressDirections } = await import('./services/business-profile')
+    const canEdit = Boolean(user && await hasClinicStaffPermission(requireClinicId(), user.role, 'editClinicWorkingHours', user.id))
+    return { units: await listAddressDirections(), canEdit }
+  })
+  .put('/api/admin/settings/address-directions', async ({ body, set, cookie, request }) => {
+    const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
+    const { hasClinicStaffPermission } = await import('./services/staff-invitations')
+    if (!user || !await hasClinicStaffPermission(requireClinicId(), user.role, 'editClinicWorkingHours', user.id)) {
+      set.status = 403
+      return { error: 'Adres tarifini değiştirme yetkiniz bulunmuyor.' }
+    }
+    const { branchId, previous, directions } = (body ?? {}) as Record<string, unknown>
+    if ((branchId !== null && (typeof branchId !== 'string' || branchId.length > 200)) ||
+        typeof previous !== 'string' || previous.length > 600 || typeof directions !== 'string' || directions.length > 600) {
+      set.status = 400
+      return { error: 'Geçerli bir işletme ve en fazla 600 karakterlik bir adres tarifi girin.' }
+    }
+    const { updateAddressDirections } = await import('./services/business-profile')
+    const result = await updateAddressDirections(branchId, previous, directions.trim())
+    if (result !== 'saved') {
+      set.status = result === 'missing' ? 404 : 409
+      return { error: result === 'missing' ? 'Şube artık kayıtlı değil.' : 'Adres tarifi değişti. Güncel tarifi yükleyip tekrar deneyin.' }
+    }
+    const { invalidateClinicRosterCache } = await import('./services/knowledge')
+    invalidateClinicRosterCache(requireClinicId())
+    return { directions: directions.trim() }
+  })
   .get('/api/admin/settings/business-profile', async () => {
     const { getBusinessProfile } = await import('./services/business-profile')
     return { profile: await getBusinessProfile() }
@@ -2371,6 +2401,11 @@ const app = new Elysia()
         message: res.message,
       }
     }
+    if (input.name === 'whatsappKonumGonder') {
+      const clinicId = currentClinicId() || engine.clinicId
+      const { executeWebLocationSend } = await import('./services/voice-whatsapp')
+      return executeWebLocationSend(args, clinicId)
+    }
     const rawNested = (args.bilgiler && typeof args.bilgiler === 'object') ? (args.bilgiler as Record<string, unknown>) : {}
     const flatArgs = Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'bilgiler' && k !== 'hedef_tablo_id'))
     const step = await engine.accept({ fields: { ...flatArgs, ...rawNested } })
@@ -2405,17 +2440,6 @@ const app = new Elysia()
         await engine.completeAction(action.nodeId, true)
       }
       return { success: true, message: `Aramanız ${target} birimine aktarılıyor, lütfen hattan ayrılmayın.` }
-    }
-    if (input.name === 'whatsappKonumGonder') {
-      const phone = String(args.telefon || step.fields?.telefon || '')
-      if (phone) {
-        const { sendLocationToCaller } = await import('./services/voice-whatsapp')
-        await sendLocationToCaller(phone).catch(() => null)
-      }
-      if (action && action.action === 'send_wa_location') {
-        await engine.completeAction(action.nodeId, true)
-      }
-      return { success: true, message: 'İşletme konumu WhatsApp üzerinden paylaşıldı.' }
     }
     if (input.name === 'hastaNotKaydet' || input.name === 'musteriNotKaydet') {
       if (!step.success || !action || !['save_patient_note', 'notBirak'].includes(action.action)) {
@@ -2503,7 +2527,7 @@ const app = new Elysia()
       toolDeclarations,
       model,
       thinkingLevel: voiceSettings.thinkingLevel,
-      textModel: process.env.GEMINI_TEXT_MODEL || 'gemini-3.8-flash',
+      textModel: process.env.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite',
       greeting,
       branding,
       voiceName: voiceSettings.voiceName,
@@ -2751,6 +2775,18 @@ const app = new Elysia()
     } catch {
       return { success: false, message: 'Not kaydedilirken bir hata oluştu.' }
     }
+  })
+
+  .post('/api/tools/send-web-location', async ({ body, request, set }) => {
+    const clinicId = currentClinicId()
+    if (!clinicId) { set.status = 404; return { error: 'Bu alan için işletme bulunamadı.' } }
+    const { isAuthorizedWebToolSession } = await import('./services/flow-engine')
+    if (!isAuthorizedWebToolSession(clinicId, request.headers.get('x-flow-session-key') || undefined)) {
+      set.status = 401
+      return { error: 'Yetkisiz araç çağrısı: geçerli oturum anahtarı gerekli.' }
+    }
+    const { executeWebLocationSend } = await import('./services/voice-whatsapp')
+    return executeWebLocationSend((body ?? {}) as Record<string, unknown>, clinicId)
   })
 
   .post('/api/tools/appointment-status', async ({ body, request, set }) => {

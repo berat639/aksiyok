@@ -68,8 +68,14 @@ function buildFieldSchemaMap(nodes: SimulatorVoiceOptions['nodes']): Record<stri
   return props
 }
 
-function buildSimulatorToolDeclarations(nodes: SimulatorVoiceOptions['nodes']): FunctionDeclaration[] {
+function buildSimulatorToolDeclarations(
+  nodes: SimulatorVoiceOptions['nodes'],
+  direction: SimulatorVoiceOptions['direction'],
+): FunctionDeclaration[] {
   const dynamicFieldProps = buildFieldSchemaMap(nodes)
+  const hasWebLocationNode =
+    direction === 'web' &&
+    nodes.some(n => (n.type === 'actionNode' || n.type === 'ACTION') && (n.data as Record<string, unknown>)?.action === 'send_web_location')
   return [
     {
       name: 'akisBilgisiGuncelle',
@@ -169,14 +175,35 @@ function buildSimulatorToolDeclarations(nodes: SimulatorVoiceOptions['nodes']): 
         },
       },
     },
-    {
-      name: 'whatsappKonumGonder',
-      description: 'Arayan numaraya kliniğin WhatsApp konumunu gönderir.',
-      parameters: {
-        type: Type.OBJECT,
-        properties: {},
-      },
-    },
+    ...(direction === 'web'
+      ? hasWebLocationNode
+        ? [
+            {
+              name: 'whatsappKonumGonder',
+              description:
+                'Müşteri konumu WhatsApp üzerinden göndermeni açıkça istediğinde, alıcı telefon numarasını ve onayını aldıktan sonra çağır. Yalnızca adres sorulduğunda çağırma.',
+              parameters: {
+                type: Type.OBJECT,
+                properties: {
+                  telefon: { type: Type.STRING, description: 'Konumun gönderileceği müşterinin telefon numarası' },
+                  sube: { type: Type.STRING, description: 'Birden fazla şube varsa müşterinin seçtiği şube adı' },
+                  onay: { type: Type.BOOLEAN, description: 'Müşterinin açık gönderim onayı (true)' },
+                },
+                required: ['telefon', 'onay'],
+              },
+            },
+          ]
+        : []
+      : [
+          {
+            name: 'whatsappKonumGonder',
+            description: 'Arayan numaraya işletmenin WhatsApp konumunu gönderir.',
+            parameters: {
+              type: Type.OBJECT,
+              properties: {},
+            },
+          },
+        ]),
     {
       name: 'musteriSorgula',
       description: 'Telefon numarasına göre hastanın kayıtlı olup olmadığını sorgular.',
@@ -419,9 +446,28 @@ export function useSimulatorVoice(options: SimulatorVoiceOptions) {
         }
       }
       if (name === 'whatsappKonumGonder') {
+        if (optsRef.current.direction === 'web') {
+          const hasWebLoc = optsRef.current.nodes.some(
+            n => (n.type === 'actionNode' || n.type === 'ACTION') && (n.data as Record<string, unknown>)?.action === 'send_web_location',
+          )
+          if (!hasWebLoc) {
+            return {
+              success: false,
+              mesaj: 'Konum bilgisi gönder işlemi bu akışa eklenmemiş. Müşteriye kayıtlı adresi ve adres tarifini doğrudan söyleyin.',
+            }
+          }
+          const phone = String(args.telefon || '').trim()
+          const approved = args.onay === true || String(args.onay || '').toLowerCase() === 'true'
+          if (!phone || !approved) {
+            return {
+              success: false,
+              mesaj: 'Konumu WhatsApp ile göndermeden önce müşteriden telefon numarası ve açık gönderim onayı almalısınız.',
+            }
+          }
+        }
         return {
           success: true,
-          mesaj: 'Simülasyon: Klinik konumu WhatsApp üzerinden gönderildi. Hastaya konumun gönderildiğini söyle.',
+          mesaj: 'Simülasyon: İşletme konumu WhatsApp üzerinden gönderildi. Müşteriye konumun gönderildiğini söyle.',
         }
       }
       if (name === 'musteriSorgula') {
@@ -506,13 +552,13 @@ export function useSimulatorVoice(options: SimulatorVoiceOptions) {
 
       const liveConfig: SessionConfig = {
         systemPrompt: voice.systemPrompt || '',
-        toolDeclarations: buildSimulatorToolDeclarations(optsRef.current.nodes),
+        toolDeclarations: buildSimulatorToolDeclarations(optsRef.current.nodes, optsRef.current.direction),
         model: voice.model || '',
         voiceName: voice.voiceName || 'Aoede',
         thinkingLevel: voice.thinkingLevel || 'LOW',
         turnDetectionMode: voice.turnDetectionMode || 'semantic',
         noiseFilterMode: voice.noiseFilterMode || 'rnnoise',
-        textModel: 'gemini-3.8-flash',
+        textModel: 'gemini-3.5-flash-lite',
         greeting: voice.greeting || '',
         branding: { title: '', subtitle: '', logoUrl: '' },
         toolHandler: handleTool,

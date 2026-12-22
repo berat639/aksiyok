@@ -259,7 +259,7 @@ async function handleToolCall(
         return { success: true, message: `Görüşmeniz ${hedef} birimine aktarılıyor, lütfen hattan ayrılmayın.` }
       }
       if (name === 'whatsappKonumGonder') {
-        return { success: true, message: 'İşletme konumu WhatsApp üzerinden paylaşıldı.' }
+        return post('/api/tools/send-web-location', args)
       }
       return { success: true, message: 'Görüşme sonlandırılıyor.' }
     }

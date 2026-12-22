@@ -59,7 +59,7 @@ export const ISLETME_SECTIONS: {
   {
     id: 'genel',
     title: 'Genel İşletme Bilgileri',
-    subtitle: 'İşletme adı, amblem, konum, adres tarifi ve çalışma saatleri.',
+    subtitle: 'İşletme adı, amblem, konum ve çalışma saatleri.',
     icon: Building2,
     tone: 'brand',
   },

@@ -72,7 +72,7 @@ afterEach(() => {
 })
 
 describe('GenelBilgilerSection', () => {
-  it('hero şeridi, 4 bölüm kartı ve temel alanları render eder', async () => {
+  it('hero şeridi, bölüm kartları ve temel alanları render eder', async () => {
     await act(async () => root.render(<GenelBilgilerSection scope="c1" />))
     await flush()
 
@@ -82,12 +82,12 @@ describe('GenelBilgilerSection', () => {
     expect(container.textContent).toContain('İşletme adı')
     expect(container.textContent).not.toContain('İşletme kategorisi')
     expect(container.textContent).toContain('Çalışma saatleri')
-    expect(container.textContent).toContain('Tam Adres Tarifi')
+    expect(container.textContent).not.toContain('Tam Adres Tarifi')
     expect(container.textContent).toContain('Konum ve Google Harita')
     expect(container.textContent).toContain('İşletme konumu')
     expect(container.textContent).toContain('Cmt')
     expect(container.querySelector('#isletme-adi')).toBeTruthy()
-    expect(container.querySelector('#isletme-adres-tarifi')).toBeTruthy()
+    expect(container.querySelector('#isletme-adres-tarifi')).toBeNull()
     expect(container.querySelector('#isletme-konum-ara')).toBeTruthy()
   })
 

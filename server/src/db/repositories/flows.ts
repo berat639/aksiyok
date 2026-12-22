@@ -1050,6 +1050,8 @@ export function flowToPromptText(flow: ConversationFlow): string {
           lines.push(`${prefix}${step}. WHATSAPP YANITI: Kullanıcıya şu mesajı yanıt olarak yaz: ${JSON.stringify(message)}. Bu adımda randevu oluşturma.`)
         } else if (act === 'send_wa_location') {
           lines.push(`${prefix}${step}. ARAYANA WHATSAPP KONUMU GÖNDER: Kullanıcı konum, adres veya yol tarifi istediğinde whatsappKonumGonder aracını çağır. Araç başarılı olursa konumun WhatsApp'tan gönderildiğini söyle.`)
+        } else if (act === 'send_web_location') {
+          lines.push(`${prefix}${step}. WHATSAPP İLE KONUM GÖNDER (BAĞIMSIZ İŞLEM): Müşteri yalnızca adres sorarsa kayıtlı adresi ve adres tarifini doğrudan söyle ve bekle. WhatsApp ile konum gönderimini açıkça isterse alıcı telefon numarasını, birden fazla şube varsa şube seçimini ve gönderim onayını aldıktan sonra whatsappKonumGonder aracını çağır.`)
         } else if (act === 'save_patient_note' || act === 'notBirak') {
           lines.push(`${prefix}${step}. MÜŞTERİDEN NOT AL: Karşı tarafın yanıtını / mesajını hastaNotKaydet aracını çağırarak kaydet.`)
         } else if (act === 'end_call') {
@@ -1125,7 +1127,24 @@ export function flowToPromptText(flow: ConversationFlow): string {
     }
   }
 
-  const unvisitedRoots = flow.nodes.filter(n => !visited.has(n.id) && !flow.edges.some(e => e.target === n.id) && !(n.type === 'ACTION' && ((n.data as any).triggerKeywords || (n.data as any).eventTrigger)))
+  const hasWebLocationAction = flow.nodes.some(
+    n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'send_web_location',
+  )
+  if (hasWebLocationAction) {
+    lines.push(
+      `\n📍 BAĞIMSIZ İŞLEM — KONUM BİLGİSİ GÖNDER (Görüşmenin herhangi bir anında geçerlidir):
+- Müşteri yalnızca adres, konum veya yol tarifi sorarsa kayıtlı Tam Adres Tarifi veya adresi doğrudan söyle ve bekle; kendiliğinden WhatsApp gönderimi yapma ve randevu akışını başlatma.
+- Müşteri konumu WhatsApp ile göndermeni açıkça isterse alıcı telefon numarasını al, birden fazla şube varsa hangi şubenin konumunu istediğini netleştir ve bu numaraya gönderim için açık onay iste.
+- Telefon numarası ve açık onay alındıktan sonra whatsappKonumGonder aracını çağır. Araç başarılı sonucu dönmeden gönderildi deme.`,
+    )
+  }
+
+  const unvisitedRoots = flow.nodes.filter(
+    n =>
+      !visited.has(n.id) &&
+      !flow.edges.some(e => e.target === n.id) &&
+      !(n.type === 'ACTION' && ((n.data as any).action === 'send_web_location' || (n.data as any).triggerKeywords || (n.data as any).eventTrigger)),
+  )
   for (const root of unvisitedRoots) {
     if (root.type !== 'END') {
       lines.push(`\nBAĞIMSIZ AKIŞ KURALI:`)
@@ -1144,7 +1163,7 @@ Karşılama mesajını söyledikten sonra müşterinin işletme, hizmet ve rande
 2) Karşı taraf ikinci kez konu dışına çıkar veya alakasız konuşmaya devam ederse sohbeti KESİNLİKLE uzatma; "Yardımcı olabileceğim başka bir işleminiz yoksa görüşmemizi sonlandırıyorum, iyi günler dilerim." de ve cagriySonlandir aracını çağır.`)
     } else {
       lines.push(`\nGENEL İLETİŞİM VE KONU DIŞI KURALI:
-Akış adımlarını takip ederken karşı taraf işletmeyle ilgili bir soru sorarsa kısaca yanıtlayıp mevcut akış adımına dön. Karşı taraf konu dışı bir başlık açar veya konuyu dağıtırsa ilk seferde nazikçe mevcut randevu/işlem adımına yönlendir; üst üste ikinci kez konu dışına çıkarsa "Yardımcı olabileceğim başka bir işleminiz yoksa görüşmemizi sonlandırıyorum, iyi günler." deyip cagriySonlandir aracını çağır.`)
+Akış adımlarını takip ederken karşı taraf adres, yol tarifi veya işletmeyle ilgili bir bilgi sorarsa önce kayıtlı bilgiyle doğrudan yanıtla; devam eden bir randevu/işlem yoksa yeni soru sormadan bekle, devam eden bir işlem varsa mevcut adıma dön. Karşı taraf konu dışı bir başlık açar veya konuyu dağıtırsa ilk seferde nazikçe konuya yönlendir; üst üste ikinci kez konu dışına çıkarsa "Yardımcı olabileceğim başka bir işleminiz yoksa görüşmemizi sonlandırıyorum, iyi günler." deyip cagriySonlandir aracını çağır.`)
     }
   }
 

@@ -229,6 +229,7 @@ const ACTION_LABELS: Record<string, string> = {
   end_call: '👋 Bilgi Ver ve Görüşmeyi Bitir',
   transfer_call: '📞 Aramayı Yetkiliye Aktar',
   transfer: '📞 Canlı Desteğe Aktar',
+  send_web_location: 'Konum bilgisi gönder',
   send_wa_location: '📍 WhatsApp’tan Konum Gönder',
   send_wa_message: '📱 WhatsApp Mesajı Gönder',
   save_record: '💾 Veritabanına Kaydet',
@@ -240,7 +241,7 @@ const LEGACY_WEBHOOK_MESSAGE = 'Bu adım artık desteklenmiyor, silin.'
 // ── Client-Side Validation & Prompt Builder ───────────────────────────────────
 const EXECUTABLE_ACTIONS = new Set([
   'save_appointment_pending', 'randevuOlustur', 'save_patient_note', 'notBirak',
-  'transfer_call', 'transfer', 'end_call', 'send_wa_message', 'send_wa_location', 'save_record',
+  'transfer_call', 'transfer', 'end_call', 'send_wa_message', 'send_wa_location', 'send_web_location', 'save_record',
   'set_variable', 'send_sms', 'wait_reprompt', 'wait', 'switch_prompt',
 ])
 
@@ -325,7 +326,7 @@ function validateFlowClient(nodes: Node[], edges: Edge[]): FlowIssue[] {
     }
     for (const node of nodes) {
       const d = (node.data || {}) as Record<string, any>
-      if (!(node.type === 'actionNode' && (d.triggerKeywords || d.eventTrigger)) && !reached.has(node.id)) {
+      if (!(node.type === 'actionNode' && (d.action === 'send_web_location' || d.triggerKeywords || d.eventTrigger)) && !reached.has(node.id)) {
         issues.push({ nodeId: node.id, level: 'warning', message: 'Bu adım karşılama adımından sonra hiçbir yola bağlı değil.' })
       }
     }
@@ -412,6 +413,8 @@ function buildPromptPreview(nodes: Node[], edges: Edge[], fieldLabelMap: Record<
         const act = d.action
         if (act === 'transfer_call') {
           lines.push(`${prefix}${step}. ARAMAYI AKTAR: Hedef "${d.transferNumber || 'resepsiyon'}" (${d.requireConfirmation !== false ? 'Önce onay iste ve müşterinin cevabını bekle' : 'Doğrudan aktar'}).`)
+        } else if (act === 'send_web_location') {
+          lines.push('Konumu WhatsApp ile göndermek için müşterinin açık gönderim isteğini, alıcı numarasını ve onayını bekle.')
         } else if (act === 'send_wa_location') {
           lines.push(`${prefix}${step}. WHATSAPP KONUM GÖNDER: whatsappKonumGonder aracını çağır.`)
         } else if (act === 'send_wa_message') {
@@ -446,6 +449,9 @@ function buildPromptPreview(nodes: Node[], edges: Edge[], fieldLabelMap: Record<
 
   traverse(startNode.id, 0)
 
+  if (nodes.some(n => n.type === 'actionNode' && n.data.action === 'send_web_location')) {
+    lines.push('Müşteri yalnızca adres sorarsa adresi söyle. WhatsApp ile konum gönderimini açıkça isterse alıcı numarasını ve gönderim onayını al.')
+  }
   const globalActions = nodes.filter(n => n.type === 'actionNode' && (n.data as any)?.triggerKeywords)
   if (globalActions.length > 0) {
     lines.push('\n⚡ GLOBAL TETİKLEYİCİLER (Görüşmenin herhangi bir anında geçerlidir):')
@@ -505,7 +511,7 @@ function layoutNodes(nodes: Node[], edges: Edge[]): Node[] {
 
   // Global trigger action nodes without incoming/outgoing edges go into a clean right column
   const standaloneTriggers = nodes.filter(
-    n => n.type === 'actionNode' && (n.data as any)?.triggerKeywords && !connectedIds.has(n.id)
+    n => n.type === 'actionNode' && (n.data.action === 'send_web_location' || n.data.triggerKeywords) && !connectedIds.has(n.id)
   )
   const standaloneSet = new Set(standaloneTriggers.map(n => n.id))
   const mainNodes = nodes.filter(n => !standaloneSet.has(n.id))
@@ -2521,18 +2527,36 @@ function ActionNode({ id, data, selected }: { id: string; data: ActionData; sele
         selected={selected}
         issue={data._issue}
         simStatus={data._simStatus}
-        canDuplicate
+        canDuplicate={data.action !== 'send_web_location'}
         canDelete
         onDuplicate={data._onDuplicate}
         onDelete={data._onDelete}
       />
       <NodeInfoBadge nodeId={id} summary={data._summary} explain={data._explain} />
-      <Handle
+      {data.action !== 'send_web_location' && <Handle
         type="target"
         position={Position.Top}
         style={{ ...HANDLE_BASE_STYLE, background: 'var(--flow-node-action-border)', top: -7 }}
-      />
+      />}
       <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--flow-node-action-text)' }}>{displayLabel}</div>
+
+      {data.action === 'send_web_location' && (
+        <div
+          style={{
+            marginTop: 5,
+            fontSize: 10,
+            fontWeight: 700,
+            color: 'var(--pc-tint-fg)',
+            background: 'var(--pc-tint)',
+            padding: '2px 8px',
+            borderRadius: 999,
+            border: '1px solid var(--pc-border)',
+            boxShadow: 'var(--pc-clay-pale)',
+          }}
+        >
+          📍 Bağımsız işlem · Onaylı WhatsApp
+        </div>
+      )}
 
       {data.action === 'save_record' && data.targetTableName && (
         <div style={{ marginTop: 5, fontSize: 10, color: 'var(--foreground)', background: 'var(--card-bg)', padding: '3px 8px', borderRadius: 6, border: '1px solid var(--input-border)' }}>
@@ -2555,11 +2579,11 @@ function ActionNode({ id, data, selected }: { id: string; data: ActionData; sele
         </div>
       )}
 
-      <Handle
+      {data.action !== 'send_web_location' && <Handle
         type="source"
         position={Position.Bottom}
         style={{ ...HANDLE_BASE_STYLE, background: 'var(--flow-node-action-border)', bottom: -7 }}
-      />
+      />}
     </div>
   )
 }
@@ -3022,6 +3046,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
 
   // Connect edges with automatic Evet/Hayır labels for ConditionNode
   const onConnect = useCallback((params: Connection) => {
+    if (nodes.some(node => (node.id === params.source || node.id === params.target) && node.data.action === 'send_web_location')) return
     setEdges(eds => {
       // Replace existing outgoing edge on the same handle (or non-condition node) to prevent invalid multi-edges
       const filtered = eds.filter(e => {
@@ -3251,7 +3276,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     [direction, setNodes, setEdges, pushHistory, rfInstance],
   )
 
-  const addNode = (type: 'field' | 'condition' | 'action' | 'end') => {
+  const addNode = (type: 'field' | 'condition' | 'action' | 'webLocation' | 'end') => {
     const id = `node_${Date.now()}`
     const anchorNode = nodes.find(n => n.id === selectedNodeId) || nodes[nodes.length - 1]
     const baseX = anchorNode ? anchorNode.position.x : 220
@@ -3387,8 +3412,8 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
           } as ConditionData,
         }
       }
-    } else if (type === 'action') {
-      const defaultAction = direction === 'outbound' ? 'save_patient_note' : direction === 'whatsapp' ? 'send_wa_message' : 'save_appointment_pending'
+    } else if (type === 'action' || type === 'webLocation') {
+      const defaultAction = type === 'webLocation' ? 'send_web_location' : direction === 'outbound' ? 'save_patient_note' : direction === 'whatsapp' ? 'send_wa_message' : 'save_appointment_pending'
       newNode = {
         id,
         type: 'actionNode',
@@ -3414,8 +3439,9 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
 
     // Smart auto-connect if the selected node is a single-output node with no outgoing edge yet
     if (
+      type !== 'webLocation' &&
       selectedNodeId &&
-      anchorNode &&
+      anchorNode && anchorNode.data.action !== 'send_web_location' &&
       ['startNode', 'fieldNode', 'actionNode'].includes(anchorNode.type || '') &&
       !edges.some(e => e.source === selectedNodeId)
     ) {
@@ -4266,6 +4292,30 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
             >
               + İşlem Yap
             </button>
+            {direction === 'web' && (() => {
+              const hasWebLoc = nodes.some(n => n.data.action === 'send_web_location')
+              return (
+                <button
+                  type="button"
+                  disabled={hasWebLoc}
+                  onClick={() => addNode('webLocation')}
+                  style={{
+                    padding: '6px 11px',
+                    background: 'var(--pc-surface)',
+                    color: hasWebLoc ? 'var(--foreground-3)' : 'var(--foreground)',
+                    borderRadius: 7,
+                    border: '1px solid var(--pc-border)',
+                    boxShadow: hasWebLoc ? 'none' : 'var(--pc-clay-btn)',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: hasWebLoc ? 'not-allowed' : 'pointer',
+                    opacity: hasWebLoc ? 0.65 : 1,
+                  }}
+                >
+                  + Konum bilgisi gönder
+                </button>
+              )
+            })()}
             <button
               type="button"
               onClick={() => addNode('end')}
@@ -5014,6 +5064,30 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                 {/* ActionNode Inspector */}
                 {selectedNode?.type === 'actionNode' && (() => {
                   const d = selectedNode.data as ActionData
+                  if (d.action === 'send_web_location') return (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        padding: 12,
+                        borderRadius: 12,
+                        background: 'var(--card-inner)',
+                        border: '1px solid var(--input-border)',
+                        boxShadow: 'var(--pc-neo-subcard)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <strong style={{ fontSize: 12.5, color: 'var(--foreground)' }}>📍 Konum bilgisi gönder</strong>
+                        <InfoTooltip title="WhatsApp ile konum paylaşımı">
+                          Müşteri konumun WhatsApp ile gönderilmesini isterse asistan telefon numarasını ve onayını alır. Birden fazla şube varsa müşterinin seçtiği şubenin kayıtlı konumunu kullanır. Bu adım ekli olmasa bile asistan kayıtlı Tam Adres Tarifi metnini doğrudan paylaşır.
+                        </InfoTooltip>
+                      </div>
+                      <p style={{ margin: 0, fontSize: 11.5, color: 'var(--foreground-2)', lineHeight: 1.5 }}>
+                        Bağımsız işlemdir; ok bağlamadan görüşmenin her aşamasında çalışır.
+                      </p>
+                    </div>
+                  )
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                       <div>

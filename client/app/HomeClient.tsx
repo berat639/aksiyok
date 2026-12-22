@@ -290,7 +290,7 @@ export default function Home() {
         liveConfig = {
           ...activeSessionConfig,
           flowSession,
-          systemPrompt: `${activeSessionConfig.systemPrompt}\n\nAKIŞ YÖNETİMİ: Müşteri yeni veya düzeltilmiş bilgi verdiğinde önce akisBilgisiGuncelle aracını çağır. Araçtan gelen sıradaki görevi uygula. Araç bir bilgi istemenizi söylerse yalnızca o bilgiyi iste. Randevu işlemini ancak araç işlem adımına ulaştığında çağır.${activeSessionConfig.systemPrompt.includes('GENEL İŞLETME BİLGİLERİ (güncel kayıt)') ? '\nİşletme adı, adresi, konumu veya saatleri sorulursa önce kayıtlı bilgiyi yanıtla; sonra kaldığın adıma dön. Şube belirsizse gerektiğinde şubeyi sor.' : ''}`,
+          systemPrompt: `${activeSessionConfig.systemPrompt}\n\nAKIŞ YÖNETİMİ: Müşteri bir işlem istediğinde ve o işlem için yeni veya düzeltilmiş bilgi verdiğinde akisBilgisiGuncelle aracını çağır. İşletmenin adresini veya yol tarifini sorması kayıt güncellemesi veya randevu talebi değildir. Bu soruyu doğrudan yanıtla ve bekle. Bir işlem sürüyorsa yalnızca o işlem için gerekli sıradaki görevi uygula.`,
         }
       }
     } catch { /* Akış motoru kapalı veya ulaşılamıyor; mevcut görüşme yolu korunur. */ }

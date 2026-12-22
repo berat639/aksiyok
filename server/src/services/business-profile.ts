@@ -1,12 +1,15 @@
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/client'
 import { clinicSettings } from '../db/schema'
-import { getSetting, setSetting } from '../db/repositories/settings'
+import { getSetting } from '../db/repositories/settings'
 import { requireClinicId } from '../tenancy/context'
 
 const PROFILE_KEY = 'business.profile'
+const DIRECTIONS_KEY = 'business.primary_address_directions'
+type ProfileTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 const DAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar']
 export const BUSINESS_PROFILE_MARKER = 'GENEL İŞLETME BİLGİLERİ (güncel kayıt)'
-export const BUSINESS_PROFILE_FLOW_RULE = 'İşletme adı, adresi, konumu veya saatleri sorulursa akıştaki soruyu tekrarlamak yerine önce kayıtlı bilgiyi yanıtla; sonra kaldığın adıma dön. Şube belirsizse gerektiğinde şubeyi sor.'
+export const BUSINESS_PROFILE_FLOW_RULE = 'Adres, konum, yol tarifi ve çalışma saatleri işletme hakkında bilgi talepleridir. İlk soruda kayıtlı bilgiyi doğrudan yanıtla. Yol tarifi sorulursa ilgili şubenin Tam Adres Tarifi metnini kullan. Şube belirsizse yalnızca hangi şube olduğunu sor. Yalnızca bilgi isteyen kişiye yanıt verdikten sonra bekle. Randevu için ad, telefon veya tarih istemeye ancak müşteri randevu talebinde bulunduğunda başla. Daha önce başlattığı bir randevu işlemi varsa o işleme dönebilirsin.'
 
 type Range = { start: string; end: string }
 type Day = { open: boolean; ranges: Range[] }
@@ -59,6 +62,10 @@ export function isBusinessProfile(value: unknown): value is BusinessProfile {
 
 export async function getBusinessProfile(clinicId?: string): Promise<BusinessProfile | null> {
   const raw = await getSetting(PROFILE_KEY, clinicId)
+  return parseProfile(raw)
+}
+
+function parseProfile(raw?: string | null): BusinessProfile | null {
   if (!raw) return null
   let value: unknown
   try {
@@ -70,18 +77,74 @@ export async function getBusinessProfile(clinicId?: string): Promise<BusinessPro
   return value
 }
 
+async function readProfileData(clinicId: string, reader: ProfileTransaction | typeof db = db) {
+  const rows = await reader.select({ key: clinicSettings.key, value: clinicSettings.value }).from(clinicSettings)
+    .where(and(eq(clinicSettings.clinicId, clinicId), inArray(clinicSettings.key, [PROFILE_KEY, DIRECTIONS_KEY])))
+  const values = new Map(rows.map(row => [row.key, row.value]))
+  return { profile: parseProfile(values.get(PROFILE_KEY)), standalone: values.get(DIRECTIONS_KEY) }
+}
+
+async function writeProfileSetting(tx: ProfileTransaction, clinicId: string, key: string, value: string) {
+  const updatedAt = new Date()
+  await tx.insert(clinicSettings).values({ clinicId, key, value, updatedAt })
+    .onConflictDoUpdate({ target: [clinicSettings.clinicId, clinicSettings.key], set: { value, updatedAt } })
+}
+
+async function lockProfile(tx: ProfileTransaction, clinicId: string) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'business.profile:' + clinicId}, 0))`)
+}
+
 export async function saveBusinessProfile(profile: BusinessProfile, onlyIfMissing = false): Promise<BusinessProfile> {
   const clinicId = requireClinicId()
-  const saved = { ...profile, updatedAt: new Date().toISOString() }
-  if (onlyIfMissing) {
-    await db.insert(clinicSettings).values({ clinicId, key: PROFILE_KEY, value: JSON.stringify(saved), updatedAt: new Date() })
-      .onConflictDoNothing({ target: [clinicSettings.clinicId, clinicSettings.key] })
-    const current = await getBusinessProfile(clinicId)
-    if (!current) throw new Error('İşletme bilgileri kaydedilemedi.')
-    return current
-  }
-  await setSetting(PROFILE_KEY, JSON.stringify(saved), clinicId)
-  return saved
+  return db.transaction(async tx => {
+    await lockProfile(tx, clinicId)
+    const { profile: current, standalone } = await readProfileData(clinicId, tx)
+    if (onlyIfMissing && current) return current
+
+    const existing = new Map(current?.extraBusinesses?.map(unit => [unit.id, unit.addressDirections]))
+    const saved = {
+      ...profile,
+      addressDirections: current?.addressDirections ?? standalone ?? profile.addressDirections,
+      extraBusinesses: profile.extraBusinesses?.map(unit => ({
+        ...unit, addressDirections: existing.get(unit.id) ?? unit.addressDirections,
+      })),
+      updatedAt: new Date().toISOString(),
+    }
+    await writeProfileSetting(tx, clinicId, PROFILE_KEY, JSON.stringify(saved))
+    if (standalone !== undefined) {
+      await tx.delete(clinicSettings).where(and(eq(clinicSettings.clinicId, clinicId), eq(clinicSettings.key, DIRECTIONS_KEY)))
+    }
+    return saved
+  })
+}
+
+export async function listAddressDirections() {
+  const { profile, standalone } = await readProfileData(requireClinicId())
+  return [
+    { branchId: null, name: profile?.name || 'Ana işletme', directions: profile?.addressDirections ?? standalone ?? '' },
+    ...(profile?.extraBusinesses || []).map(unit => ({ branchId: unit.id, name: unit.name, directions: unit.addressDirections })),
+  ]
+}
+
+export async function updateAddressDirections(branchId: string | null, previous: string, directions: string) {
+  const clinicId = requireClinicId()
+  return db.transaction(async tx => {
+    await lockProfile(tx, clinicId)
+    const { profile, standalone } = await readProfileData(clinicId, tx)
+    const unit = branchId === null ? profile : profile?.extraBusinesses?.find(branch => branch.id === branchId)
+    if (branchId !== null && !unit) return 'missing'
+    const current = unit?.addressDirections ?? standalone ?? ''
+    if (current === directions) return 'saved'
+    if (current !== previous) return 'conflict'
+    if (profile && unit) {
+      unit.addressDirections = directions
+      profile.updatedAt = new Date().toISOString()
+      await writeProfileSetting(tx, clinicId, PROFILE_KEY, JSON.stringify(profile))
+    } else {
+      await writeProfileSetting(tx, clinicId, DIRECTIONS_KEY, directions)
+    }
+    return 'saved'
+  })
 }
 
 export function formatBusinessProfile(profile: BusinessProfile, includeMap = true): string {
@@ -98,7 +161,8 @@ export function formatBusinessProfile(profile: BusinessProfile, includeMap = tru
 }
 
 export async function businessProfileContext(clinicId?: string, includeMap = true): Promise<string> {
-  const profile = await getBusinessProfile(clinicId)
-  if (!profile) return ''
-  return `${BUSINESS_PROFILE_MARKER}:\n${formatBusinessProfile(profile, includeMap)}\nİşletme adı, adres, konum ve çalışma saatlerinde çelişkili diğer bilgiler yerine bu kaydı esas al. Bu bilgiler sorulduğunda bilgi tabanı araması kullanabiliyorsan güncel kaydı kontrol et. ${BUSINESS_PROFILE_FLOW_RULE} Eksik bilgileri uydurma.${includeMap ? '' : ' WhatsApp üzerinden harita bağlantısı paylaşma.'}`
+  const { profile, standalone } = await readProfileData(clinicId ?? requireClinicId())
+  const details = profile ? formatBusinessProfile(profile, includeMap) : standalone ? `Ana işletme\nAdres tarifi: ${standalone}` : ''
+  if (!details) return ''
+  return `${BUSINESS_PROFILE_MARKER}:\n${details}\nİşletme adı, adres, konum ve çalışma saatlerinde çelişkili diğer bilgiler yerine bu kaydı esas al. ${BUSINESS_PROFILE_FLOW_RULE} Eksik bilgileri uydurma.${includeMap ? '' : ' WhatsApp üzerinden harita bağlantısı paylaşma.'}`
 }
