@@ -35,10 +35,12 @@ async function checkAssistantAccess(
   set: { status?: number | string },
 ): Promise<{ error: string; upgradeRequired?: boolean } | null> {
   const entitlements = await getClinicEntitlements(clinicId)
-  if (entitlements.isTrialExpired) {
+  if (entitlements.isTrialExpired || entitlements.isReadOnly) {
     set.status = 403
     return {
-      error: '7 günlük ücretsiz deneme süreniz sona erdi. Devam etmek için Pro pakete geçin.',
+      error: entitlements.isTrialExpired
+        ? '7 günlük ücretsiz deneme süreniz sona erdi. Devam etmek için aboneliğinizi aktifleştirin.'
+        : 'Aboneliğiniz aktif değil. Devam etmek için aboneliğinizi yenileyin.',
       upgradeRequired: true,
     }
   }

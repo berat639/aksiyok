@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { IMaskInput } from 'react-imask'
 import { TR_PHONE_INTL_MASK, TR_PHONE_DEFINITIONS, stripTrCountryCodeOnPaste } from '@/lib/phone-mask'
-import { CheckCircle2, Sparkles, Building2 } from 'lucide-react'
+import { Sparkles } from 'lucide-react'
 import { ThemeToggle } from '../theme-provider'
 import { businessLabel, BUSINESS_SUFFIX } from '@/lib/business-address'
 import { useAddressCheck } from '@/lib/use-address-check'
@@ -13,8 +13,6 @@ import { submitPanelTransfer } from '@/lib/panel-transfer'
 import { LegalDocumentModal, PaymentTrustFooter, type LegalDocKey } from '@/lib/legal-documents'
 import InfoTooltip from '../admin/components/ui/InfoTooltip'
 import depth from '@/styles/clinic-depth.module.css'
-
-type SelectedPlan = 'demo' | 'pro' | 'kurumsal'
 
 function extractNational10(raw: string): string {
   let digits = String(raw || '').replace(/\D/g, '')
@@ -42,13 +40,9 @@ function GoogleIcon() {
 function KayitContent() {
   const searchParams = useSearchParams()
 
-  const rawPlan = searchParams.get('plan')
-  const initialPlan: SelectedPlan =
-    rawPlan === 'pro' || rawPlan === 'kurumsal' ? rawPlan : 'demo'
   const stepParam = searchParams.get('step')
   const errorParam = searchParams.get('error')
 
-  const [plan, setPlan] = useState<SelectedPlan>(initialPlan)
   const [isGoogleOnboarding, setIsGoogleOnboarding] = useState(stepParam === 'complete-google')
   const [step, setStep] = useState<'form' | 'otp'>('form')
 
@@ -57,7 +51,7 @@ function KayitContent() {
   const [businessName, setBusinessName] = useState('')
   const [customLabel, setCustomLabel] = useState<string | null>(null)
   const label = customLabel ?? businessLabel(businessName)
-  const check = useAddressCheck(step === 'form' && plan !== 'kurumsal' ? label : '')
+  const check = useAddressCheck(step === 'form' ? label : '')
   const [phoneNational, setPhoneNational] = useState('')
   const [email, setEmail] = useState(searchParams.get('email') || '')
   const [password, setPassword] = useState('')
@@ -73,14 +67,6 @@ function KayitContent() {
   const [otpCode, setOtpCode] = useState('')
   const [deliveryChannel, setDeliveryChannel] = useState<'sms' | 'email'>('sms')
   const [devOtpCode, setDevOtpCode] = useState<string | null>(null)
-
-  // Kurumsal lead fields
-  const [companyName, setCompanyName] = useState('')
-  const [contactName, setContactName] = useState('')
-  const [contactEmail, setContactEmail] = useState('')
-  const [contactPhone, setContactPhone] = useState('')
-  const [leadNotes, setLeadNotes] = useState('')
-  const [leadSubmitted, setLeadSubmitted] = useState(false)
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -103,7 +89,6 @@ function KayitContent() {
         if (data.pending) {
           if (typeof data.name === 'string' && data.name.trim()) setName(data.name.trim())
           if (typeof data.email === 'string' && data.email.trim()) setEmail(data.email.trim())
-          if (data.plan === 'pro' || data.plan === 'demo') setPlan(data.plan)
         }
       })
       .catch(() => {})
@@ -142,7 +127,7 @@ function KayitContent() {
           email: email.trim().toLowerCase(),
           phone: toE164Tr(phoneNational),
           channel: otpChannel,
-          planId: plan === 'pro' ? 'pro' : 'demo',
+          planId: 'demo',
           consents: {
             onBilgilendirme: true,
             mesafeliSatis: true,
@@ -206,36 +191,6 @@ function KayitContent() {
     }
   }
 
-  const handleKurumsalSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-    setLoading(true)
-    try {
-      const res = await fetch('/api/public/leads', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          companyName: companyName.trim(),
-          contactName: contactName.trim(),
-          contactEmail: contactEmail.trim().toLowerCase(),
-          contactPhone: contactPhone ? toE164Tr(contactPhone) : undefined,
-          notes: leadNotes.trim() || undefined,
-          requestType: 'kurumsal_lead',
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setError(data.error || 'Kurumsal başvuru iletilemedi. Lütfen tekrar deneyin.')
-        return
-      }
-      setLeadSubmitted(true)
-    } catch {
-      setError('Sunucuya bağlanılamadı. Lütfen tekrar deneyin.')
-    } finally {
-      setLoading(false)
-    }
-  }
-
   return (
     <div
       style={{
@@ -263,43 +218,14 @@ function KayitContent() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div>
             <h1 style={{ fontSize: '1.18rem', fontWeight: 800, margin: 0, color: 'var(--foreground)' }}>
-              {plan === 'kurumsal' ? 'Kurumsal Paket Başvurusu' : 'İşletme Hesabı Oluştur'}
+              İşletme Hesabı Oluştur
             </h1>
             <p style={{ margin: '3px 0 0', fontSize: '0.78rem', color: 'var(--foreground-2)' }}>
-              {plan === 'kurumsal'
-                ? 'Çok şubeli yapılar ve özel entegrasyonlar için satış ekibimizle görüşün'
-                : 'Dakikalar içinde işletmenizi ve yapay zeka asistanınızı hazırlayın'}
+              Dakikalar içinde işletmenizi ve yapay zeka asistanınızı hazırlayın
             </p>
           </div>
           <ThemeToggle />
         </div>
-
-        {/* Plan selector */}
-        {step === 'form' && (
-          <div className={depth.segmentTrack} style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)' }}>
-            <button
-              type="button"
-              className={plan === 'demo' ? depth.segmentActive : depth.segment}
-              onClick={() => { setPlan('demo'); setError(''); setLeadSubmitted(false) }}
-            >
-              <span style={{ color: plan === 'demo' ? '#ffffff' : undefined }}>7 Gün Demo</span>
-            </button>
-            <button
-              type="button"
-              className={plan === 'pro' ? depth.segmentActive : depth.segment}
-              onClick={() => { setPlan('pro'); setError(''); setLeadSubmitted(false) }}
-            >
-              <span style={{ color: plan === 'pro' ? '#ffffff' : undefined }}>Pro Paket</span>
-            </button>
-            <button
-              type="button"
-              className={plan === 'kurumsal' ? depth.segmentActive : depth.segment}
-              onClick={() => { setPlan('kurumsal'); setError('') }}
-            >
-              <span style={{ color: plan === 'kurumsal' ? '#ffffff' : undefined }}>Kurumsal</span>
-            </button>
-          </div>
-        )}
 
         {error && (
           <div
@@ -319,137 +245,8 @@ function KayitContent() {
           </div>
         )}
 
-        {/* KURUMSAL FLOW */}
-        {plan === 'kurumsal' ? (
-          leadSubmitted ? (
-            <div
-              className={depth.subcard}
-              style={{
-                padding: '18px 16px',
-                background: 'var(--btn-clinic-mint-bg)',
-                borderColor: 'var(--btn-clinic-mint-border)',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                textAlign: 'center',
-                gap: 10,
-              }}
-            >
-              <CheckCircle2 size={28} color="var(--btn-clinic-mint-fg)" />
-              <div style={{ fontSize: '0.96rem', fontWeight: 700, color: 'var(--foreground)' }}>
-                Kurumsal Başvurunuz Alındı
-              </div>
-              <div style={{ fontSize: '0.82rem', color: 'var(--foreground-2)', lineHeight: 1.5 }}>
-                Satış ve teknik mimari ekibimiz en kısa sürede kurumsal iletişim bilgileriniz üzerinden sizinle irtibata geçecektir.
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-                <button
-                  type="button"
-                  className={depth.btnPrimary}
-                  onClick={() => { setPlan('demo'); setLeadSubmitted(false) }}
-                >
-                  <span style={{ color: '#ffffff' }}>7 Gün Ücretsiz Demo Deneyin</span>
-                </button>
-                <Link href="/login" className={depth.btn} style={{ textDecoration: 'none' }}>
-                  Giriş Ekranına Dön
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleKurumsalSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div
-                className={depth.subcard}
-                style={{
-                  background: 'var(--pc-tint)',
-                  borderColor: 'var(--pc-border)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <Building2 size={16} color="var(--pc-tint-fg)" style={{ flexShrink: 0 }} />
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--pc-tint-fg)' }}>
-                  Kurumsal Paket — Satış Ekibiyle İletişime Geç · Özel Santral, Çoklu Şube ve SLA
-                </span>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Kurum Adı *</span>
-                  <input
-                    className={depth.input}
-                    required
-                    value={companyName}
-                    onChange={e => setCompanyName(e.target.value)}
-                    placeholder="Örn: Anadolu Sağlık Grubu"
-                  />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Ad Soyad *</span>
-                  <input
-                    className={depth.input}
-                    required
-                    value={contactName}
-                    onChange={e => setContactName(e.target.value)}
-                    placeholder="Yetkili Ad Soyad"
-                  />
-                </label>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Kurumsal E-posta *</span>
-                  <input
-                    type="email"
-                    className={depth.input}
-                    required
-                    value={contactEmail}
-                    onChange={e => setContactEmail(e.target.value)}
-                    placeholder="iletisim@kurum.com.tr"
-                  />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Telefon</span>
-                  <IMaskInput
-                    mask={TR_PHONE_INTL_MASK}
-                    definitions={TR_PHONE_DEFINITIONS}
-                    prepare={stripTrCountryCodeOnPaste}
-                    unmask={true}
-                    value={contactPhone}
-                    placeholder="+90 (5XX) XXX XX XX"
-                    inputMode="tel"
-                    className={depth.input}
-                    onAccept={val => setContactPhone(String(val))}
-                  />
-                </label>
-              </div>
-
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>İhtiyaç Özeti</span>
-                <textarea
-                  className={depth.input}
-                  rows={3}
-                  value={leadNotes}
-                  onChange={e => setLeadNotes(e.target.value)}
-                  placeholder="Şube sayısı, kullanıcı adedi, özel santral/CRM entegrasyonu beklentileriniz..."
-                  style={{ resize: 'vertical', minHeight: 74 }}
-                />
-              </label>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className={depth.btnPrimary}
-                style={{ width: '100%', minHeight: 42, borderRadius: 10, fontSize: '0.88rem', fontWeight: 700 }}
-              >
-                <span style={{ color: '#ffffff' }}>
-                  {loading ? 'Gönderiliyor...' : 'Satış Ekibiyle Görüşme Talep Et'}
-                </span>
-              </button>
-            </form>
-          )
-        ) : step === 'form' ? (
-          /* DEMO & PRO STEP 1: SIGNUP FORM */
+        {step === 'form' ? (
+          /* STEP 1: SIGNUP FORM */
           <>
             <div
               style={{
@@ -467,13 +264,11 @@ function KayitContent() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Sparkles size={16} color="var(--pc-tint-fg)" style={{ flexShrink: 0 }} />
                 <span style={{ fontSize: '0.77rem', fontWeight: 700, color: 'var(--pc-tint-fg)', lineHeight: 1.4 }}>
-                  {plan === 'pro'
-                    ? 'Pro: 7.000 ₺ + KDV (8.400 ₺ / ay) · 10 Kullanıcı · Tüm Modüller — Önce 7 Gün Ücretsiz Demo ile Başlar'
-                    : 'Demo: 7 Gün Ücretsiz · 2 Yönetici · Web Asistanı'}
+                  7 Gün Ücretsiz Deneme · Tüm Özellikler ve Modüller Açık
                 </span>
               </div>
-              <InfoTooltip title="Paket Detayı">
-                Kayıt tamamlandığında kredi kartı gerekmeksizin 7 günlük ücretsiz Demo başlar. Pro paketi seçtiyseniz giriş sonrası dilediğiniz an iyzico 3D Secure ile aboneliğinizi başlatabilirsiniz.
+              <InfoTooltip title="7 Günlük Ücretsiz Deneme">
+                Kayıt tamamlandığında kredi kartı gerekmeksizin 7 gün boyunca tüm özellikler (Takvim, Veri Tabloları, Personel, Finans, Stok, WhatsApp, Web ve Sesli Asistan) eksiksiz olarak açılır.
               </InfoTooltip>
             </div>
 
@@ -493,7 +288,7 @@ function KayitContent() {
             ) : (
               <>
                 <a
-                  href={`/api/auth/google/start?mode=signup&plan=${plan}`}
+                  href="/api/auth/google/start?mode=signup&plan=demo"
                   className={depth.btn}
                   style={{
                     width: '100%',

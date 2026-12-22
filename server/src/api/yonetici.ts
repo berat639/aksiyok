@@ -15,10 +15,12 @@ function requireYonetici(user: any, set: any) {
 async function checkInventoryModuleAccess(user: any, set: any) {
   if (user?.isPlatformAdmin) return null
   const plan = await getClinicEntitlements(requireClinicId())
-  if (!plan.features.inventoryModule) {
+  if (plan.isTrialExpired || !plan.features.inventoryModule) {
     set.status = 403
     return {
-      error: 'Stok ve bakım modülü Pro ve Kurumsal paketlerde aktiftir.',
+      error: plan.isTrialExpired
+        ? '7 günlük ücretsiz deneme süreniz sona erdi. Devam etmek için aboneliğinizi aktifleştirin.'
+        : 'Aboneliğiniz aktif değil. Stok ve bakım modülüne erişmek için aboneliğinizi yenileyin.',
       upgradeRequired: true,
       requiredPlan: 'pro',
     }
@@ -29,10 +31,12 @@ async function checkInventoryModuleAccess(user: any, set: any) {
 async function checkPhoneIntegrationAccess(service: string, user: any, set: any) {
   if (service !== 'phone' || user?.isPlatformAdmin) return null
   const plan = await getClinicEntitlements(requireClinicId())
-  if (!plan.features.inboundCalls) {
+  if (plan.isTrialExpired || !plan.features.inboundCalls) {
     set.status = 403
     return {
-      error: 'Gelen ve giden sesli arama entegrasyonu Pro pakette aktiftir. Pro pakete geçiş başvurusu yapabilirsiniz.',
+      error: plan.isTrialExpired
+        ? '7 günlük ücretsiz deneme süreniz sona erdi. Sesli arama entegrasyonunu kullanmak için aboneliğinizi aktifleştirin.'
+        : 'Aboneliğiniz aktif değil. Sesli arama entegrasyonunu kullanmak için aboneliğinizi yenileyin.',
       upgradeRequired: true,
       requiredPlan: 'pro',
     }
@@ -138,11 +142,21 @@ export const yoneticiPlugin = new Elysia({ prefix: '/api/yonetici' })
     const plan = await getClinicEntitlements(clinicId)
 
     if (!user.isPlatformAdmin) {
+      if (plan.isTrialExpired || plan.isReadOnly) {
+        set.status = 403
+        return {
+          error: plan.isTrialExpired
+            ? '7 günlük ücretsiz deneme süreniz sona erdi. Yeni kullanıcı davet etmek için aboneliğinizi aktifleştirin.'
+            : 'Aboneliğiniz aktif değil. Yeni kullanıcı davet etmek için aboneliğinizi yenileyin.',
+          upgradeRequired: true,
+          requiredPlan: 'pro',
+        }
+      }
       if (plan.adminOnlyUsers) {
         if (b.role !== 'yonetici') {
           set.status = 403
           return {
-            error: 'Demo paketinde yalnızca yönetici yetkili 2 kullanıcı tanımlanabilir. Personel yönetimi Pro pakette aktiftir.',
+            error: 'Bu hesapta yalnızca yönetici yetkili kullanıcı tanımlanabilir.',
             upgradeRequired: true,
             requiredPlan: 'pro',
           }
@@ -155,10 +169,7 @@ export const yoneticiPlugin = new Elysia({ prefix: '/api/yonetici' })
       if (plan.activeUsersCount + plan.pendingInvitesCount >= plan.maxUsers) {
         set.status = 403
         return {
-          error:
-            plan.planId === 'demo'
-              ? 'Demo paketinde en fazla 2 yönetici kullanıcı tanımlanabilir. 10 kullanıcıya kadar eklemek için Pro pakete geçin.'
-              : `Paket kullanıcı sınırına (${plan.maxUsers}) ulaşıldı.`,
+          error: `Kullanıcı sınırına (${plan.maxUsers}) ulaşıldı.`,
           upgradeRequired: true,
           requiredPlan: plan.planId === 'demo' ? 'pro' : 'kurumsal',
         }
@@ -244,11 +255,21 @@ export const yoneticiPlugin = new Elysia({ prefix: '/api/yonetici' })
 
     const plan = await getClinicEntitlements(clinicId)
     if (!user.isPlatformAdmin) {
+      if (plan.isTrialExpired || plan.isReadOnly) {
+        set.status = 403
+        return {
+          error: plan.isTrialExpired
+            ? '7 günlük ücretsiz deneme süreniz sona erdi. Yeni kullanıcı eklemek için aboneliğinizi aktifleştirin.'
+            : 'Aboneliğiniz aktif değil. Yeni kullanıcı eklemek için aboneliğinizi yenileyin.',
+          upgradeRequired: true,
+          requiredPlan: 'pro',
+        }
+      }
       if (plan.adminOnlyUsers) {
         if (b.role !== 'yonetici') {
           set.status = 403
           return {
-            error: 'Demo paketinde yalnızca yönetici yetkili 2 kullanıcı tanımlanabilir. Personel yönetimi Pro pakette aktiftir.',
+            error: 'Bu hesapta yalnızca yönetici yetkili kullanıcı tanımlanabilir.',
             upgradeRequired: true,
             requiredPlan: 'pro',
           }
@@ -261,10 +282,7 @@ export const yoneticiPlugin = new Elysia({ prefix: '/api/yonetici' })
       if (plan.activeUsersCount + plan.pendingInvitesCount >= plan.maxUsers) {
         set.status = 403
         return {
-          error:
-            plan.planId === 'demo'
-              ? 'Demo paketinde en fazla 2 yönetici kullanıcı tanımlanabilir. 10 kullanıcıya kadar eklemek için Pro pakete geçin.'
-              : `Paket kullanıcı sınırına (${plan.maxUsers}) ulaşıldı.`,
+          error: `Kullanıcı sınırına (${plan.maxUsers}) ulaşıldı.`,
           upgradeRequired: true,
           requiredPlan: plan.planId === 'demo' ? 'pro' : 'kurumsal',
         }

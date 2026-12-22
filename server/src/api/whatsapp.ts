@@ -496,10 +496,12 @@ const admin = new Elysia({ prefix: '/api/admin/whatsapp' })
     }
     if (request.method !== 'GET' && !user.isPlatformAdmin) {
       const plan = await getClinicEntitlements(requireClinicId())
-      if (!plan.features.whatsapp) {
+      if (plan.isTrialExpired || !plan.features.whatsapp) {
         set.status = 403
         return {
-          error: 'WhatsApp asistanı Pro pakette aktiftir. Pro pakete geçiş başvurusu yapabilirsiniz.',
+          error: plan.isTrialExpired
+            ? '7 günlük ücretsiz deneme süreniz sona erdi. WhatsApp asistanını kullanmaya devam etmek için aboneliğinizi aktifleştirin.'
+            : 'Aboneliğiniz aktif değil. WhatsApp asistanını kullanmak için aboneliğinizi yenileyin.',
           upgradeRequired: true,
           requiredPlan: 'pro',
         }

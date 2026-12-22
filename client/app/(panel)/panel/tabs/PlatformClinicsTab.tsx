@@ -116,7 +116,7 @@ export default function PlatformClinicsTab() {
   const [clinicAdmins, setClinicAdmins] = useState<ClinicAdmin[]>([]), [adminInvites, setAdminInvites] = useState<ClinicAdminInvite[]>([]), [adminSmtp, setAdminSmtp] = useState<{ ready: boolean; message: string }>({ ready: false, message: '' }), [adminMode, setAdminMode] = useState<'seed' | 'invite'>('seed'), [adminForm, setAdminForm] = useState({ name: '', email: '', password: '', phone: '' })
   const [confirmFreezeClinic, setConfirmFreezeClinic] = useState<Clinic | null>(null), [confirmFreezeAdmin, setConfirmFreezeAdmin] = useState<ClinicAdmin | null>(null), [confirmRemoveKey, setConfirmRemoveKey] = useState(false)
   const [upgradeRequests, setUpgradeRequests] = useState<PlatformUpgradeRequest[]>([])
-  const [planForm, setPlanForm] = useState<{ planId: 'demo' | 'pro' | 'kurumsal'; planStatus: 'trial' | 'active' | 'expired' | 'canceled'; maxUsers: string }>({ planId: 'demo', planStatus: 'trial', maxUsers: '2' })
+  const [planForm, setPlanForm] = useState<{ planId: 'demo' | 'pro' | 'kurumsal'; planStatus: 'trial' | 'active' | 'expired' | 'canceled'; maxUsers: string }>({ planId: 'demo', planStatus: 'trial', maxUsers: '999' })
   const [phone, setPhone] = useState<PhoneForm>({ username: '', password: '', numbers: [''], callerId: '', transferNumber: '', target: '' }), [sms, setSms] = useState({ username: '', password: '', senderId: '', target: '' }), [smtp, setSmtp] = useState({ host: '', port: '465', username: '', password: '', secure: 'ssl', fromName: '', fromAddress: '', target: '' }); const serial = useRef(0)
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); setNotice(''); try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'İşlem tamamlanamadı') } finally { setBusy(false) } }
   const loadUpgradeRequests = useCallback(async () => {
@@ -1085,18 +1085,17 @@ export default function PlatformClinicsTab() {
               value={planForm.planId}
               onChange={e => {
                 const nextPlan = e.target.value as 'demo' | 'pro' | 'kurumsal'
-                const suggestedMax = nextPlan === 'pro' ? '10' : nextPlan === 'kurumsal' ? '50' : '2'
                 setPlanForm(prev => ({
                   ...prev,
                   planId: nextPlan,
                   planStatus: nextPlan === 'demo' ? 'trial' : 'active',
-                  maxUsers: suggestedMax,
+                  maxUsers: '999',
                 }))
               }}
             >
-              <option value="demo">Demo Paket (7 Gün · 2 Yönetici)</option>
-              <option value="pro">Pro Paket (7.000 ₺ + KDV · 10 Kullanıcı)</option>
-              <option value="kurumsal">Kurumsal Paket (Özel Limit & SLA)</option>
+              <option value="demo">7 Günlük Ücretsiz Deneme (Tüm Özellikler Açık)</option>
+              <option value="pro">Pro Paket (7.000 ₺ + KDV)</option>
+              <option value="kurumsal">Kurumsal Paket</option>
             </select>
           </Field>
 
@@ -1116,7 +1115,7 @@ export default function PlatformClinicsTab() {
             <input
               type="number"
               min={1}
-              max={500}
+              max={9999}
               value={planForm.maxUsers}
               onChange={e => setPlanForm(prev => ({ ...prev, maxUsers: e.target.value }))}
             />
@@ -1132,7 +1131,7 @@ export default function PlatformClinicsTab() {
               updateSelectedClinicPlan({
                 planId: planForm.planId,
                 planStatus: planForm.planStatus,
-                maxUsers: Math.max(1, Number(planForm.maxUsers) || 2),
+                maxUsers: Math.max(1, Number(planForm.maxUsers) || 999),
               })
             }
           >

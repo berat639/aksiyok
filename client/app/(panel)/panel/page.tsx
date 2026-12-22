@@ -54,10 +54,9 @@ const PANEL_TAB_STORAGE_KEY = 'voiceai_panel_active_tab'
 function isTabLockedByPlan(tabId: Tab, user: AuthUser | null): boolean {
   if (!user || user.canManagePlatform || !user.plan) return false
   if (!DEMO_LOCKED_CANDIDATES.includes(tabId)) return false
+  if (user.plan.isTrialExpired || user.plan.isReadOnly) return true
   const allowed = (user.plan.allowedTabs || []).map(t => t.trim().toLowerCase())
-  if (allowed.length === 0) {
-    return user.plan.planId === 'demo'
-  }
+  if (allowed.length === 0) return false
   if (tabId === 'payments') return !allowed.includes('payments') && !allowed.includes('finance')
   if (tabId === 'stok') return !allowed.includes('stok') && !allowed.includes('inventory')
   if (tabId === 'klinik') return !allowed.includes('klinik') && !allowed.includes('team')
@@ -191,7 +190,6 @@ export default function YoneticiPage() {
   }, [tab, user])
 
   const isModerator = user?.role === 'moderator'
-  const isDemoNonPlatform = Boolean(user?.plan?.planId === 'demo' && !user?.canManagePlatform)
 
   const roleTabs = isModerator
     ? [{ id: 'vip' as Tab, label: '🌟 Özel Asistan (VIP)' }, ...BASE_TABS]
@@ -272,19 +270,22 @@ export default function YoneticiPage() {
 
   const visibleTabs = tabsList.filter(t => {
     if (allowedTabs?.includes(t.id)) return true
-    if (isDemoNonPlatform && DEMO_LOCKED_CANDIDATES.includes(t.id)) return true
+    if (isTabLockedByPlan(t.id, user)) return true
     return false
   })
 
   const canEditBusiness = Boolean(user && (user.role === 'yonetici' || user.canManagePlatform))
   const hasTab = (t: Tab) => Boolean(allowedTabs?.includes(t))
+  const personelLocked = isTabLockedByPlan('klinik', user)
+  const finansLocked = isTabLockedByPlan('payments', user)
+  const stokLocked = isTabLockedByPlan('stok', user)
   const isletmeAccess: Record<IsletmeSection, SectionAccess> = {
     ozet: { visible: canEditBusiness || hasTab('payments') || hasTab('stok') || hasTab('klinik') },
     genel: { visible: canEditBusiness },
     urunler: { visible: canEditBusiness },
-    personel: { visible: hasTab('klinik') || isDemoNonPlatform, locked: isTabLockedByPlan('klinik', user) },
-    finans: { visible: hasTab('payments') || isDemoNonPlatform, locked: isTabLockedByPlan('payments', user) },
-    stok: { visible: hasTab('stok') || isDemoNonPlatform, locked: isTabLockedByPlan('stok', user) },
+    personel: { visible: hasTab('klinik') || personelLocked, locked: personelLocked },
+    finans: { visible: hasTab('payments') || finansLocked, locked: finansLocked },
+    stok: { visible: hasTab('stok') || stokLocked, locked: stokLocked },
     ayarlar: { visible: canEditBusiness || hasTab('integrations') },
   }
   const openLockedFeature = useCallback((featureTitle: string) => {

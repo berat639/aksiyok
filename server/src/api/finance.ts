@@ -30,10 +30,12 @@ async function financeUser(cookie: any, set: any, request?: Request) {
 async function checkFinanceModuleAccess(user: { isPlatformAdmin: boolean }, set: any) {
   if (user.isPlatformAdmin) return null
   const plan = await getClinicEntitlements(requireClinicId())
-  if (!plan.features.financeModule) {
+  if (plan.isTrialExpired || !plan.features.financeModule) {
     set.status = 403
     return {
-      error: 'Ödemeler ve finans modülü Pro ve Kurumsal paketlerde aktiftir.',
+      error: plan.isTrialExpired
+        ? '7 günlük ücretsiz deneme süreniz sona erdi. Devam etmek için aboneliğinizi aktifleştirin.'
+        : 'Aboneliğiniz aktif değil. Ödemeler ve finans modülüne erişmek için aboneliğinizi yenileyin.',
       upgradeRequired: true,
       requiredPlan: 'pro',
     }

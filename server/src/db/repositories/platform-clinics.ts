@@ -837,7 +837,9 @@ export async function updatePlatformClinicPlan(
 
   const now = new Date()
   let trialEndsAt = existing.trialEndsAt
-  if (typeof input.extendTrialDays === 'number' && input.extendTrialDays > 0) {
+  if (planId !== 'demo' && !(typeof input.extendTrialDays === 'number' && input.extendTrialDays > 0)) {
+    trialEndsAt = null
+  } else if (typeof input.extendTrialDays === 'number' && input.extendTrialDays > 0) {
     const baseMs = Math.max(now.getTime(), existing.trialEndsAt?.getTime() || 0)
     trialEndsAt = new Date(baseMs + Math.round(input.extendTrialDays) * 24 * 60 * 60 * 1000)
     if (planId === 'demo' && !input.planStatus) {

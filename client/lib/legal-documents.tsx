@@ -23,8 +23,8 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKey, LegalDocumentDefinition> = {
         body: 'İşbu Ön Bilgilendirme Formu ve Mesafeli Hizmet Satış Sözleşmesi, elektronik ortamda sunulan bulut tabanlı randevu yönetimi, veri tablosu, ekip planlama ve yapay zeka destekli iletişim asistanı yazılım hizmetlerinin (SaaS) abonelik ve kullanım koşullarını düzenler.',
       },
       {
-        heading: '2. Paketler, Deneme Süresi ve Ücretlendirme',
-        body: 'Demo Paket 7 (yedi) gün boyunca ücretsiz sunulur; en fazla 2 yönetici hesabı ve Web Asistanı içerir. Pro Paket aylık net 7.000 ₺ + %20 KDV (KDV dahil 8.400 ₺ / ay) olarak ücretlendirilir ve 10 kullanıcıya kadar tüm modülleri kapsar. Kurumsal Paket kapsam ve fiyatlandırması işletmeye özel sözleşme ile belirlenir.',
+        heading: '2. Deneme Süresi ve Ücretlendirme',
+        body: 'Yeni işletme hesapları 7 (yedi) gün boyunca tüm modüller ve yapay zeka asistan özellikleri açık olarak ücretsiz sunulur. Deneme süresi sonunda kesintisiz kullanıma devam etmek isteyen işletmeler için abonelik seçenekleri sunulur.',
       },
       {
         heading: '3. Hizmetin İfası ve Güvenli Ödeme',

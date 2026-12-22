@@ -17,10 +17,12 @@ async function canEditShifts(userRole: string | undefined | null, userId?: strin
 async function checkStaffModuleAccess(user: { isPlatformAdmin?: boolean } | null | undefined, set: any) {
   if (user?.isPlatformAdmin) return null
   const plan = await getClinicEntitlements(requireClinicId())
-  if (!plan.features.staffModule) {
+  if (plan.isTrialExpired || !plan.features.staffModule) {
     set.status = 403
     return {
-      error: 'Personel ve mesai planlama modülü Pro ve Kurumsal paketlerde aktiftir.',
+      error: plan.isTrialExpired
+        ? '7 günlük ücretsiz deneme süreniz sona erdi. Devam etmek için aboneliğinizi aktifleştirin.'
+        : 'Aboneliğiniz aktif değil. Personel ve mesai planlama modülüne erişmek için aboneliğinizi yenileyin.',
       upgradeRequired: true,
       requiredPlan: 'pro',
     }

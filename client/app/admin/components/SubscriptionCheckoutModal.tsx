@@ -271,13 +271,13 @@ export default function SubscriptionCheckoutModal({
                   {view === 'Checkout'
                     ? 'Pro Paket Abonelik ve Ödeme'
                     : view === 'LockedFeature'
-                      ? `${featureTitle || 'Bu Modül'} Pro Pakette Aktiftir`
-                      : 'Asistan ve Paket Geçiş Talebi'}
+                      ? `${featureTitle || 'Bu Modül'} İçin Abonelik Gerekli`
+                      : 'Abonelik ve Destek Talebi'}
                 </h3>
                 <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: 'var(--foreground-3)' }}>
                   {view === 'Checkout'
                     ? 'iyzico 3D Secure Korumalı Aylık Abonelik'
-                    : 'Demo paketten Pro veya Kurumsal pakete geçiş seçenekleri'}
+                    : '7 günlük ücretsiz deneme sonrası kesintisiz kullanım seçenekleri'}
                 </p>
               </div>
             </div>
@@ -374,18 +374,18 @@ export default function SubscriptionCheckoutModal({
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--foreground)' }}>
                       {featureTitle
-                        ? `🔒 ${featureTitle} modülü Pro pakete dahildir`
-                        : '🚀 Tüm Asistan ve Modülleri Aktifleştirin'}
+                        ? `🔒 ${featureTitle} için aboneliğinizi aktifleştirin`
+                        : '🚀 Kesintisiz Kullanıma Devam Edin'}
                     </span>
-                    <InfoTooltip title="Demo vs Pro Kapsamı">
-                      7 günlük Demo pakette 2 Yönetici hesabı, Takvim, Veri Tabloları, Bilgi Tabanı, WhatsApp ve Web Asistanı açıktır. Personel yönetimi, Ödemeler & Finans, Stok & Bakım ve Sesli Santral Asistanları Pro pakette yer alır.
+                    <InfoTooltip title="Deneme ve Abonelik Kapsamı">
+                      7 günlük ücretsiz deneme süresince tüm modüller ve asistan özellikleri sınırsız olarak açıktır. Deneme süresi bitiminde kesintisiz devam etmek için aboneliğinizi aktifleştirebilirsiniz.
                     </InfoTooltip>
                   </div>
                   <div style={{ fontSize: '0.79rem', color: 'var(--foreground-2)', lineHeight: 1.5 }}>
-                    Pro pakete geçerek <strong>10 kullanıcıya kadar personel</strong>,{' '}
-                    <strong>Ödemeler & Finans</strong>, <strong>Stok & Bakım</strong>,{' '}
-                    ve <strong>Gelen/Giden Sesli Arama Asistanı</strong>{' '}
-                    özelliklerini hemen açabilirsiniz.
+                    Aboneliğinizi aktifleştirerek <strong>Personel ve Mesai</strong>,{' '}
+                    <strong>Ödemeler ve Finans</strong>, <strong>Stok ve Bakım</strong>,{' '}
+                    <strong>WhatsApp</strong> ve <strong>Sesli Arama Asistanı</strong>{' '}
+                    özelliklerini kesintisiz kullanmaya devam edebilirsiniz.
                   </div>
                 </div>
 

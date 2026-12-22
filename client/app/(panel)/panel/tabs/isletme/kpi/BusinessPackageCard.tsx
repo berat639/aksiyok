@@ -111,9 +111,7 @@ export function BusinessPackageCard() {
 
   const effectivePlan: ClinicEntitlements | undefined = subscription?.entitlements || user?.plan
   const adminOnlyUsers = demoAdmins.filter((u) => u.role === 'yonetici')
-  const maxAllowedUsers =
-    effectivePlan?.maxUsers ||
-    (effectivePlan?.planId === 'pro' ? 10 : effectivePlan?.planId === 'kurumsal' ? 50 : 2)
+  const maxAllowedUsers = effectivePlan?.maxUsers || 999
   const activeCount =
     effectivePlan?.activeUsersCount ?? (demoAdmins.filter((u) => u.active !== false).length || 1)
   const planDisplayName =
@@ -122,7 +120,7 @@ export function BusinessPackageCard() {
       ? 'Pro Paket'
       : effectivePlan?.planId === 'kurumsal'
         ? 'Kurumsal Paket'
-        : 'Demo Paket')
+        : '7 Günlük Ücretsiz Deneme')
 
   const isDemo = !effectivePlan || effectivePlan.planId === 'demo'
   const canUpgradeToPro =
@@ -223,7 +221,7 @@ export function BusinessPackageCard() {
                 Paket ve Abonelik
                 <span className={s.titleTip}>
                   <InfoTooltip title="Paket ve Abonelik Bilgileri" glyph="?">
-                    Demo pakette 7 gün boyunca WhatsApp Asistanı, Web Asistanı ve en fazla 2 Yönetici hesabı aktiftir. Pro pakette (7.000 ₺ + KDV / ay) 10 kullanıcı, Personel, Finans, Stok ve Sesli Santral asistanları açılır.
+                    7 günlük ücretsiz deneme süresince tüm modüller ve asistan özellikleri (Takvim, Veri Tabloları, Personel, Finans, Stok, WhatsApp, Web ve Sesli Asistan) eksiksiz olarak açıktır.
                   </InfoTooltip>
                 </span>
               </h3>
@@ -234,7 +232,7 @@ export function BusinessPackageCard() {
         <div className={s.valStack}>
           <span className={s.pkgHeadline}>{planDisplayName}</span>
           <span className={s.cardSubtitle}>
-            {activeCount} / {maxAllowedUsers} kullanıcı · {periodDetail}
+            {maxAllowedUsers >= 999 ? `${activeCount} kullanıcı` : `${activeCount} / ${maxAllowedUsers} kullanıcı`} · {periodDetail}
           </span>
           {latestRequest && (
             <span className={s.cardSubtitle}>
@@ -280,7 +278,7 @@ export function BusinessPackageCard() {
             <span>Kurumsal</span>
           </button>
 
-          {isDemo && adminOnlyUsers.length < maxAllowedUsers && (
+          {isDemo && effectivePlan?.adminOnlyUsers && adminOnlyUsers.length < maxAllowedUsers && (
             <button
               type="button"
               className={s.pkgSecondaryBtn}

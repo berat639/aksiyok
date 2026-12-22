@@ -39,32 +39,34 @@ describe('SaaS plan catalog & normalization', () => {
     expect(normalizePlanId('', 'demo')).toBe('demo')
   })
 
-  test('demo plan enforces 2 admin-only users, 7-day trial, and disables Pro modules', () => {
+  test('demo 7-day trial unlocks all features and tabs without package splitting', () => {
     const demo = PLAN_CATALOG.demo
-    expect(demo.name).toBe('Demo (7 Gün Ücretsiz)')
+    expect(demo.name).toBe('7 Günlük Ücretsiz Deneme')
     expect(demo.monthlyNetTry).toBe(0)
     expect(demo.monthlyGrossTry).toBe(0)
     expect(demo.trialDays).toBe(7)
-    expect(demo.maxUsers).toBe(2)
-    expect(demo.adminOnlyUsers).toBe(true)
+    expect(demo.maxUsers).toBe(999)
+    expect(demo.adminOnlyUsers).toBe(false)
     expect('dailyAiCallLimit' in demo).toBe(false)
-    expect(demo.allowedTabs).toEqual(['calendar', 'patients', 'knowledge', 'integrations'])
+    expect(demo.allowedTabs).toEqual(['calendar', 'patients', 'payments', 'stok', 'knowledge', 'klinik', 'integrations', 'vip'])
     expect(demo.features.webAssistant).toBe(true)
     expect(demo.features.whatsapp).toBe(true)
-    expect(demo.features.inboundCalls).toBe(false)
-    expect(demo.features.outboundCalls).toBe(false)
-    expect(demo.features.staffModule).toBe(false)
-    expect(demo.features.financeModule).toBe(false)
-    expect(demo.features.inventoryModule).toBe(false)
+    expect(demo.features.inboundCalls).toBe(true)
+    expect(demo.features.outboundCalls).toBe(true)
+    expect(demo.features.staffModule).toBe(true)
+    expect(demo.features.financeModule).toBe(true)
+    expect(demo.features.inventoryModule).toBe(true)
+    expect(demo.features.vipAssistant).toBe(true)
+    expect(demo.features.customGeminiKey).toBe(true)
   })
 
-  test('pro plan enforces 10 users, 7000 net + 20% VAT = 8400 TRY gross, and full operational modules', () => {
+  test('pro plan unlocks all modules and preserves pricing metadata', () => {
     const pro = PLAN_CATALOG.pro
     expect(pro.name).toBe('Pro')
     expect(pro.monthlyNetTry).toBe(7000)
     expect(pro.vatPercent).toBe(20)
     expect(pro.monthlyGrossTry).toBe(8400)
-    expect(pro.maxUsers).toBe(10)
+    expect(pro.maxUsers).toBe(999)
     expect(pro.adminOnlyUsers).toBe(false)
     expect('dailyAiCallLimit' in pro).toBe(false)
     expect(pro.features.whatsapp).toBe(true)
@@ -73,10 +75,11 @@ describe('SaaS plan catalog & normalization', () => {
     expect(pro.features.staffModule).toBe(true)
     expect(pro.features.financeModule).toBe(true)
     expect(pro.features.inventoryModule).toBe(true)
-    expect(pro.features.customGeminiKey).toBe(false)
+    expect(pro.features.vipAssistant).toBe(true)
+    expect(pro.features.customGeminiKey).toBe(true)
   })
 
-  test('kurumsal plan defaults to 999 users and custom Gemini key access', () => {
+  test('kurumsal plan defaults to 999 users and all features open', () => {
     const kurumsal = PLAN_CATALOG.kurumsal
     expect(kurumsal.monthlyNetTry).toBeNull()
     expect(kurumsal.monthlyGrossTry).toBeNull()
@@ -89,7 +92,7 @@ describe('SaaS plan catalog & normalization', () => {
 describe('computeClinicEntitlements & trial expiration', () => {
   const fixedNow = new Date('2026-11-20T12:00:00.000Z')
 
-  test('active demo trial reports remaining days, adminOnlyUsers=true, maxUsers=2, and isReadOnly=false', () => {
+  test('active 7-day trial unlocks all features, upgrades legacy maxUsers=2, and sets isReadOnly=false', () => {
     const ent = computeClinicEntitlements({
       planId: 'demo',
       planStatus: 'trial',
@@ -107,18 +110,25 @@ describe('computeClinicEntitlements & trial expiration', () => {
     expect(ent.trialDaysRemaining).toBe(5)
     expect(ent.isTrialExpired).toBe(false)
     expect(ent.isReadOnly).toBe(false)
-    expect(ent.adminOnlyUsers).toBe(true)
-    expect(ent.maxUsers).toBe(2)
+    expect(ent.adminOnlyUsers).toBe(false)
+    expect(ent.maxUsers).toBe(999)
+    expect(ent.features.inboundCalls).toBe(true)
+    expect(ent.features.staffModule).toBe(true)
+    expect(ent.features.financeModule).toBe(true)
+    expect(ent.features.inventoryModule).toBe(true)
+    expect(ent.allowedTabs).toContain('payments')
+    expect(ent.allowedTabs).toContain('stok')
+    expect(ent.allowedTabs).toContain('klinik')
     expect(ent.activeUsersCount + ent.pendingInvitesCount).toBe(2)
   })
 
-  test('expired demo trial flips effective planStatus to expired, isTrialExpired=true, and isReadOnly=true', () => {
+  test('expired 7-day trial flips effective planStatus to expired, isTrialExpired=true, isReadOnly=true, and disables features', () => {
     const ent = computeClinicEntitlements({
       planId: 'demo',
       planStatus: 'trial',
       trialEndsAt: new Date('2026-11-19T11:59:59.000Z'),
       currentPeriodEnd: null,
-      maxUsers: 2,
+      maxUsers: 999,
       activeUsersCount: 2,
       pendingInvitesCount: 0,
       iyzicoConfigured: true,
@@ -130,6 +140,11 @@ describe('computeClinicEntitlements & trial expiration', () => {
     expect(ent.trialDaysRemaining).toBe(0)
     expect(ent.isTrialExpired).toBe(true)
     expect(ent.isReadOnly).toBe(true)
+    expect(ent.features.webAssistant).toBe(false)
+    expect(ent.features.financeModule).toBe(false)
+    expect(ent.features.staffModule).toBe(false)
+    expect(ent.features.inboundCalls).toBe(false)
+    expect(ent.allowedTabs).toEqual(['calendar', 'patients', 'knowledge', 'integrations'])
     expect(ent.iyzicoConfigured).toBe(true)
   })
 
@@ -146,7 +161,8 @@ describe('computeClinicEntitlements & trial expiration', () => {
     })
     expect(stillActive.planStatus).toBe('canceled')
     expect(stillActive.isReadOnly).toBe(false)
-    expect(stillActive.maxUsers).toBe(10)
+    expect(stillActive.maxUsers).toBe(999)
+    expect(stillActive.features.financeModule).toBe(true)
 
     const pastPeriod = computeClinicEntitlements({
       planId: 'pro',
@@ -160,6 +176,7 @@ describe('computeClinicEntitlements & trial expiration', () => {
     })
     expect(pastPeriod.planStatus).toBe('expired')
     expect(pastPeriod.isReadOnly).toBe(true)
+    expect(pastPeriod.features.financeModule).toBe(false)
   })
 })
 

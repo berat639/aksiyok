@@ -26,7 +26,6 @@ import { isIyzicoConfigured } from '../services/iyzico'
 import {
   PLAN_CATALOG,
   ensureSubscriptionSchema,
-  normalizePlanId,
   normalizeTurkishMobilePhone,
 } from '../services/subscriptions'
 import { findTenantByHostname, invalidateTenantCache, isLocalHostname, registerAllowedTenantHostname } from '../tenancy/context'
@@ -226,8 +225,8 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
     const rawBusinessName = String(b.businessName ?? '').trim().replace(/\s+/g, ' ')
     const cleanEmail = String(b.email ?? onboarding?.email ?? '').trim().toLowerCase()
     const normalizedPhone = normalizeTurkishMobilePhone(b.phone)
-    const rawPlan = normalizePlanId(b.planId ?? onboarding?.plan, 'demo')
-    const planId: 'demo' | 'pro' = rawPlan === 'pro' ? 'pro' : 'demo'
+    // Tüm yeni işletmeler paket ayrımı olmadan 7 günlük tam özellikli ücretsiz deneme ile başlar.
+    const planId: 'demo' | 'pro' = 'demo'
     const channelPref: 'sms' | 'email' = b.channel === 'email' ? 'email' : 'sms'
 
     if (rawName.length < 2 || rawName.length > 120) {
@@ -565,7 +564,7 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
             planId: 'demo',
             planStatus: 'trial',
             trialEndsAt,
-            maxUsers: 2,
+            maxUsers: PLAN_CATALOG.demo.maxUsers,
           })
           .returning({ id: clinics.id })
 

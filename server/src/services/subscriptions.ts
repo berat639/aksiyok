@@ -47,28 +47,60 @@ export interface ClinicEntitlements {
   iyzicoConfigured: boolean
 }
 
+const FULL_ACCESS_TABS: readonly string[] = [
+  'calendar',
+  'patients',
+  'payments',
+  'stok',
+  'knowledge',
+  'klinik',
+  'integrations',
+  'vip',
+]
+
+const EXPIRED_READ_ONLY_TABS: readonly string[] = [
+  'calendar',
+  'patients',
+  'knowledge',
+  'integrations',
+]
+
+const FULL_ACCESS_FEATURES: PlanFeatures = {
+  webAssistant: true,
+  inboundCalls: true,
+  outboundCalls: true,
+  whatsapp: true,
+  staffModule: true,
+  financeModule: true,
+  inventoryModule: true,
+  vipAssistant: true,
+  customGeminiKey: true,
+}
+
+const EXPIRED_FEATURES: PlanFeatures = {
+  webAssistant: false,
+  inboundCalls: false,
+  outboundCalls: false,
+  whatsapp: false,
+  staffModule: false,
+  financeModule: false,
+  inventoryModule: false,
+  vipAssistant: false,
+  customGeminiKey: false,
+}
+
 export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
   demo: {
     id: 'demo',
-    name: 'Demo (7 Gün Ücretsiz)',
+    name: '7 Günlük Ücretsiz Deneme',
     monthlyNetTry: 0,
     vatPercent: 20,
     monthlyGrossTry: 0,
     trialDays: 7,
-    maxUsers: 2,
-    adminOnlyUsers: true,
-    allowedTabs: ['calendar', 'patients', 'knowledge', 'integrations'],
-    features: {
-      webAssistant: true,
-      inboundCalls: false,
-      outboundCalls: false,
-      whatsapp: true,
-      staffModule: false,
-      financeModule: false,
-      inventoryModule: false,
-      vipAssistant: false,
-      customGeminiKey: false,
-    },
+    maxUsers: 999,
+    adminOnlyUsers: false,
+    allowedTabs: [...FULL_ACCESS_TABS],
+    features: { ...FULL_ACCESS_FEATURES },
   },
   pro: {
     id: 'pro',
@@ -77,20 +109,10 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     vatPercent: 20,
     monthlyGrossTry: 8400,
     trialDays: 7,
-    maxUsers: 10,
+    maxUsers: 999,
     adminOnlyUsers: false,
-    allowedTabs: ['calendar', 'patients', 'payments', 'stok', 'knowledge', 'klinik', 'integrations'],
-    features: {
-      webAssistant: true,
-      inboundCalls: true,
-      outboundCalls: true,
-      whatsapp: true,
-      staffModule: true,
-      financeModule: true,
-      inventoryModule: true,
-      vipAssistant: true,
-      customGeminiKey: false,
-    },
+    allowedTabs: [...FULL_ACCESS_TABS],
+    features: { ...FULL_ACCESS_FEATURES },
   },
   kurumsal: {
     id: 'kurumsal',
@@ -101,18 +123,8 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
     trialDays: 0,
     maxUsers: 999,
     adminOnlyUsers: false,
-    allowedTabs: ['calendar', 'patients', 'payments', 'stok', 'knowledge', 'klinik', 'integrations', 'vip'],
-    features: {
-      webAssistant: true,
-      inboundCalls: true,
-      outboundCalls: true,
-      whatsapp: true,
-      staffModule: true,
-      financeModule: true,
-      inventoryModule: true,
-      vipAssistant: true,
-      customGeminiKey: true,
-    },
+    allowedTabs: [...FULL_ACCESS_TABS],
+    features: { ...FULL_ACCESS_FEATURES },
   },
 }
 
@@ -299,7 +311,7 @@ export function computeClinicEntitlements(input: {
 
   const maxUsers =
     typeof input.maxUsers === 'number' && Number.isFinite(input.maxUsers) && input.maxUsers > 0
-      ? input.maxUsers
+      ? Math.max(input.maxUsers, planDef.maxUsers)
       : planDef.maxUsers
 
   return {
@@ -315,8 +327,8 @@ export function computeClinicEntitlements(input: {
     adminOnlyUsers: planDef.adminOnlyUsers,
     isTrialExpired,
     isReadOnly,
-    allowedTabs: [...planDef.allowedTabs],
-    features: { ...planDef.features },
+    allowedTabs: isReadOnly ? [...EXPIRED_READ_ONLY_TABS] : [...planDef.allowedTabs],
+    features: isReadOnly ? { ...EXPIRED_FEATURES } : { ...planDef.features },
     iyzicoConfigured: input.iyzicoConfigured ?? isIyzicoConfigured(),
   }
 }

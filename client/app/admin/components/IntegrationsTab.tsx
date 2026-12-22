@@ -615,7 +615,11 @@ export default function IntegrationsTab({ apiPrefix = '/api/admin/integrations' 
 
   if (loading) return <div className={styles.loading}><Spinner /></div>
 
-  const isDemoLocked = Boolean(user?.plan?.planId === 'demo' && !user?.canManagePlatform)
+  const isPhoneLocked = Boolean(
+    user?.plan &&
+      !user.canManagePlatform &&
+      (user.plan.isTrialExpired || user.plan.isReadOnly || !user.plan.features?.inboundCalls),
+  )
 
   return (
     <div className={`${clay.scope} ${styles.page}`}>
@@ -762,14 +766,14 @@ export default function IntegrationsTab({ apiPrefix = '/api/admin/integrations' 
         </div>
       </SettingsCard>
 
-      {isDemoLocked ? (
+      {isPhoneLocked ? (
         <section className={styles.card}>
           <div className={styles.comingSoonHeader}>
             <h3 className={styles.cardTitle}>📞 Gelen ve Giden Sesli Arama (Bulut Santral / SIP) Asistanı</h3>
-            <span className={styles.comingSoonBadge}>🔒 Pro Paket Entegrasyonu</span>
+            <span className={styles.comingSoonBadge}>🔒 Deneme Süresi Doldu</span>
           </div>
           <p className={styles.cardDescription}>
-            Gelen ve giden telefon çağrılarını 7/24 karşılayan, randevu oluşturan ve sesli teyit araması yapan NetGSM / SIP santral asistanları Pro pakette aktiftir.
+            7 günlük ücretsiz deneme süreniz sona erdiği için sesli arama entegrasyonu kilitlendi. Kullanıma devam etmek için aboneliğinizi aktifleştirebilirsiniz.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             <button
