@@ -52,7 +52,96 @@ function buildWhatsAppContents(
   return contents
 }
 
-const DEFAULT_WHATSAPP_TEXT_MODEL = 'gemini-3.8-flash'
+export const DEFAULT_WHATSAPP_TEXT_MODEL = 'gemini-3.5-flash-lite'
+export const WHATSAPP_TEXT_MODEL_FALLBACKS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+] as const
+
+const RETIRED_TEXT_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'])
+
+export function resolveWhatsAppTextModelCandidates(preferred?: string): string[] {
+  const rawPreferred = (preferred || process.env.GEMINI_TEXT_MODEL || '').trim()
+  const candidates: string[] = []
+  if (rawPreferred && !RETIRED_TEXT_MODELS.has(rawPreferred)) {
+    candidates.push(rawPreferred)
+  }
+  for (const fallback of WHATSAPP_TEXT_MODEL_FALLBACKS) {
+    if (!candidates.includes(fallback)) candidates.push(fallback)
+  }
+  return candidates
+}
+
+function getWhatsAppAiRequestTimeoutMs(): number {
+  const parsed = Number(process.env.WHATSAPP_AI_TIMEOUT_MS)
+  if (Number.isFinite(parsed) && parsed >= 2_000 && parsed <= 120_000) return Math.round(parsed)
+  return 25_000
+}
+
+function isRetryableModelFailure(err: unknown): boolean {
+  const status = typeof (err as any)?.status === 'number' ? (err as any).status : undefined
+  if (status && [404, 408, 429, 500, 502, 503, 504].includes(status)) return true
+  const code = String((err as any)?.code || '').toUpperCase()
+  const name = String((err as any)?.name || '')
+  if (code === 'ETIMEDOUT' || name === 'AbortError' || name === 'TimeoutError') return true
+  const msg = String((err as any)?.message || err || '').toLowerCase()
+  return (
+    msg.includes('503') ||
+    msg.includes('429') ||
+    msg.includes('404') ||
+    msg.includes('unavailable') ||
+    msg.includes('overloaded') ||
+    msg.includes('high demand') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('not_found') ||
+    msg.includes('no longer available') ||
+    msg.includes('aborted') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('yanıt süresi aşıldı') ||
+    msg.includes('zaman aşımı')
+  )
+}
+
+async function generateContentBounded(
+  ai: GoogleGenAI,
+  params: {
+    model: string
+    contents: unknown
+    systemInstruction: string
+    tools?: FunctionDeclaration[]
+  },
+  timeoutMs: number,
+) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      const err = new Error(`AI yanıt süresi aşıldı (${params.model}, ${timeoutMs}ms)`) as Error & { code?: string }
+      err.code = 'ETIMEDOUT'
+      reject(err)
+    }, timeoutMs)
+  })
+  try {
+    return await Promise.race([
+      ai.models.generateContent({
+        model: params.model,
+        contents: params.contents as any,
+        config: {
+          systemInstruction: params.systemInstruction,
+          tools: params.tools && params.tools.length > 0 ? [{ functionDeclarations: params.tools }] : undefined,
+          abortSignal: controller.signal,
+        },
+      }),
+      timeoutPromise,
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 const DEFAULT_WHATSAPP_LIVE_RULES =
   'Kısa Türkçe yanıtlar ver. Randevu işleminden önce kullanıcıdan tarih/saat ve isim için açık onay al. Araç başarı sonucunu almadan işlem yapıldı deme. Her kullanıcı mesajında en fazla bir randevu oluştur. Başka numaralara ait kişisel bilgi sorgulama. Personel istendiğinde insanaAktar kullan.'
 
@@ -89,20 +178,49 @@ async function generateWhatsAppReplyText(
   input: WhatsAppLiveInput,
   ai: GoogleGenAI,
 ): Promise<string> {
-  const textModel = (input.textModel || process.env.GEMINI_TEXT_MODEL || DEFAULT_WHATSAPP_TEXT_MODEL).trim()
+  const candidateModels = resolveWhatsAppTextModelCandidates(input.textModel)
   const systemInstruction = await resolveWhatsAppSystemInstruction(input.systemPrompt, input.clinicId)
   const contents = buildWhatsAppContents(input.history, input.text)
+  const timeoutMs = getWhatsAppAiRequestTimeoutMs()
+  let activeModelIndex = 0
   let toolCount = 0
 
   for (let round = 0; round < 8; round++) {
-    const response = await ai.models.generateContent({
-      model: textModel,
-      contents: contents as any,
-      config: {
-        systemInstruction,
-        tools: input.tools.length > 0 ? [{ functionDeclarations: input.tools }] : undefined,
-      },
-    })
+    let response: Awaited<ReturnType<typeof ai.models.generateContent>> | undefined
+    let usedModel = candidateModels[activeModelIndex] || DEFAULT_WHATSAPP_TEXT_MODEL
+    let lastError: unknown
+
+    for (let i = activeModelIndex; i < candidateModels.length; i++) {
+      const model = candidateModels[i]!
+      try {
+        response = await generateContentBounded(
+          ai,
+          {
+            model,
+            contents,
+            systemInstruction,
+            tools: input.tools,
+          },
+          timeoutMs,
+        )
+        usedModel = model
+        activeModelIndex = i
+        break
+      } catch (err) {
+        lastError = err
+        const hasNext = i + 1 < candidateModels.length
+        if (!hasNext || !isRetryableModelFailure(err)) {
+          throw err
+        }
+        console.warn(
+          `[WhatsApp:AI] ${model} başarısız (${err instanceof Error ? err.message.slice(0, 140) : 'bilinmeyen hata'}), ${candidateModels[i + 1]} deneniyor`,
+        )
+      }
+    }
+
+    if (!response) {
+      throw lastError instanceof Error ? lastError : new Error('AI metin yanıtı üretilemedi.')
+    }
 
     const meta = (response as any).usageMetadata
     if (meta) {
@@ -111,7 +229,7 @@ async function generateWhatsAppReplyText(
       const totalTokens = Number(meta.totalTokenCount ?? promptTokens + responseTokens)
       if (totalTokens > 0) {
         void recordAiTokenUsage({ source: 'whatsapp', promptTokens, responseTokens, totalTokens, callCount: round === 0 ? 1 : 0 })
-        input.onUsage?.({ promptTokens, responseTokens, totalTokens, model: textModel })
+        input.onUsage?.({ promptTokens, responseTokens, totalTokens, model: usedModel })
       }
     }
 

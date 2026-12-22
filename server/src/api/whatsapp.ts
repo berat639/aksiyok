@@ -129,7 +129,7 @@ async function generateWhatsAppReplyText(
         : [handoffDeclaration]
       return generateWhatsAppReply({
         model: liveModel,
-        textModel: textModelSetting || process.env.GEMINI_TEXT_MODEL || 'gemini-3.8-flash',
+        textModel: textModelSetting || process.env.GEMINI_TEXT_MODEL || undefined,
         useLiveAudio: useLiveSetting === 'true',
         text: userText,
         history,

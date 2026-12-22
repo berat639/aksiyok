@@ -42,6 +42,42 @@ const messageStates: Record<string, string> = {
   resolved: 'Personel sonuçlandırdı',
 }
 
+type MessageStatusTone = 'pending' | 'processing' | 'success' | 'staff' | 'failed' | 'warning' | 'neutral'
+
+const messageStatusTones: Record<string, MessageStatusTone> = {
+  pending: 'pending',
+  processing: 'processing',
+  reply_ready: 'pending',
+  sending: 'processing',
+  sent: 'success',
+  resolved: 'success',
+  received: 'staff',
+  held: 'staff',
+  failed: 'failed',
+  uncertain: 'warning',
+  skipped: 'neutral',
+}
+
+const deliveryStatusLabels: Record<string, string> = {
+  PENDING: 'Bekliyor',
+  SERVER_ACK: 'Sunucuya ulaştı',
+  DELIVERY_ACK: 'İletildi',
+  DELIVERED: 'İletildi',
+  READ: 'Okundu',
+  PLAYED: 'Dinlendi',
+  ERROR: 'İletim hatası',
+}
+
+function getMessageTone(status: string): MessageStatusTone {
+  return messageStatusTones[status] || 'neutral'
+}
+
+function formatDeliveryStatus(raw: string | null): string | null {
+  if (!raw) return null
+  const normalized = raw.trim().toUpperCase()
+  return deliveryStatusLabels[normalized] || raw
+}
+
 async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     method,
@@ -265,7 +301,14 @@ export default function WhatsAppConversationsCard() {
                     </div>
                     <div className={styles.conversationSubRow}>
                       {showPhonebook && conversation.phone && <span>{conversation.phone}</span>}
-                      <span>{conversation.aiPaused ? 'Personel desteğinde' : 'Yapay zeka açık'}</span>
+                      <span
+                        className={`${styles.conversationModePill} ${
+                          conversation.aiPaused ? styles.conversationModeStaff : styles.conversationModeAi
+                        }`}
+                      >
+                        <span className={styles.statusDot} aria-hidden="true" />
+                        {conversation.aiPaused ? 'Personel desteğinde' : 'Yapay zeka açık'}
+                      </span>
                     </div>
                   </button>
                 )
@@ -300,57 +343,71 @@ export default function WhatsAppConversationsCard() {
                   </div>
 
                   {!messages.length && <p>Bu sohbette henüz kayıtlı mesaj yok.</p>}
-                  {messages.map(message => (
-                    <article className={styles.message} key={message.id}>
-                      <div className={styles.meta}>
-                        {message.direction === 'inbound'
-                          ? 'Müşteri'
-                          : message.direction === 'notification'
-                            ? 'Bildirim'
-                            : 'Personel'} · {new Date(message.createdAt).toLocaleString('tr-TR')}
-                      </div>
-                      <p>{message.text}</p>
-                      {message.direction === 'inbound' && message.replyText && (
-                        <>
-                          <strong>Yapay zeka yanıtı</strong>
-                          <p>{message.replyText}</p>
-                        </>
-                      )}
-                      <small>
-                        {messageStates[message.status] || message.status}
-                        {message.deliveryStatus ? ` · ${message.deliveryStatus}` : ''}
-                      </small>
-                      {message.error && <p className={styles.error}>{message.error}</p>}
-                      {['failed', 'uncertain'].includes(message.status) && (
-                        <div className={styles.actions}>
-                          {message.status === 'failed' && (
+                  {messages.map(message => {
+                    const tone = getMessageTone(message.status)
+                    const cardToneClass = styles[`messageTone_${tone}` as keyof typeof styles] || ''
+                    const pillToneClass = styles[`statusPill_${tone}` as keyof typeof styles] || ''
+                    const deliveryText = formatDeliveryStatus(message.deliveryStatus)
+                    return (
+                      <article className={`${styles.message} ${cardToneClass}`} key={message.id}>
+                        <div className={styles.messageHeaderRow}>
+                          <div className={styles.meta}>
+                            {message.direction === 'inbound'
+                              ? 'Müşteri'
+                              : message.direction === 'notification'
+                                ? 'Bildirim'
+                                : 'Personel'} · {new Date(message.createdAt).toLocaleString('tr-TR')}
+                          </div>
+                          <span className={`${styles.statusPill} ${pillToneClass}`}>
+                            <span
+                              className={`${styles.statusDot} ${tone === 'processing' ? styles.statusDotPulse : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {messageStates[message.status] || message.status}
+                              {deliveryText ? ` · ${deliveryText}` : ''}
+                            </span>
+                          </span>
+                        </div>
+                        <p>{message.text}</p>
+                        {message.direction === 'inbound' && message.replyText && (
+                          <div className={styles.aiReplyBox}>
+                            <strong>Yapay zeka yanıtı</strong>
+                            <p>{message.replyText}</p>
+                          </div>
+                        )}
+                        {message.error && <p className={styles.error}>{message.error}</p>}
+                        {['failed', 'uncertain'].includes(message.status) && (
+                          <div className={styles.actions}>
+                            {message.status === 'failed' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => run(async () => {
+                                  await api(`/${clinicId}/messages/${message.id}/resolve`, 'POST', { action: 'retry' })
+                                  await refreshConversations()
+                                  setNotice('Mesaj yeniden kuyruğa alındı.')
+                                })}
+                              >
+                                Yeniden dene
+                              </button>
+                            )}
                             <button
                               type="button"
+                              className={styles.secondary}
                               disabled={busy}
                               onClick={() => run(async () => {
-                                await api(`/${clinicId}/messages/${message.id}/resolve`, 'POST', { action: 'retry' })
-                                await refreshConversations()
-                                setNotice('Mesaj yeniden kuyruğa alındı.')
+                                await api(`/${clinicId}/messages/${message.id}/resolve`, 'POST', { action: 'resolve' })
+                                setNotice('Mesaj sonuçlandırıldı. Hazır olduğunuzda yapay zeka yanıtlarını açabilirsiniz.')
                               })}
                             >
-                              Yeniden dene
+                              WhatsApp&apos;tan kontrol ettim, sonuçlandır
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className={styles.secondary}
-                            disabled={busy}
-                            onClick={() => run(async () => {
-                              await api(`/${clinicId}/messages/${message.id}/resolve`, 'POST', { action: 'resolve' })
-                              setNotice('Mesaj sonuçlandırıldı. Hazır olduğunuzda yapay zeka yanıtlarını açabilirsiniz.')
-                            })}
-                          >
-                            WhatsApp&apos;tan kontrol ettim, sonuçlandır
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  ))}
+                          </div>
+                        )}
+                      </article>
+                    )
+                  })}
                 </>
               ) : (
                 <p>Mesajları görmek için soldan bir sohbet seçin.</p>

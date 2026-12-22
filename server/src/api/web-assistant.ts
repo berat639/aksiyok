@@ -9,6 +9,7 @@ import { getPreWarmedRagContext } from '../rag'
 import { buildSystemPrompt } from '../services/assistant-config'
 import { getGeminiClient, resolveClinicGeminiKey } from '../services/gemini-client'
 import { getClinicEntitlements } from '../services/subscriptions'
+import { resolveWhatsAppTextModelCandidates } from '../services/whatsapp-live'
 import { currentClinicId, isLocalHostname, hostnameFromRequest, resolveTenantFromRequest } from '../tenancy/context'
 
 async function resolveAssistantClinicId(request: Request): Promise<string | null> {
@@ -178,14 +179,29 @@ export const webAssistantPlugin = new Elysia({ prefix: '/api/web-assistant' })
 
     try {
       const ai = await getGeminiClient(clinicId)
-      const model = (process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash'
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-        },
-      })
+      const models = resolveWhatsAppTextModelCandidates(process.env.GEMINI_TEXT_MODEL)
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | undefined
+      let lastErr: unknown
+      for (const model of models) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 25_000)
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents,
+            config: {
+              systemInstruction,
+              abortSignal: controller.signal,
+            },
+          })
+          break
+        } catch (err) {
+          lastErr = err
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+      if (!response) throw lastErr instanceof Error ? lastErr : new Error('Yanıt alınamadı')
 
       const reply = (response.text || '').trim()
       const usage = response.usageMetadata

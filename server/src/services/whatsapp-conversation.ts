@@ -175,7 +175,7 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
             : [handoffDeclaration]
           replyText = await generateWhatsAppReply({
             model: liveModel,
-            textModel: textModelSetting || process.env.GEMINI_TEXT_MODEL || 'gemini-3.8-flash',
+            textModel: textModelSetting || process.env.GEMINI_TEXT_MODEL || undefined,
             useLiveAudio: useLiveSetting === 'true',
             text: message.text,
             history,
@@ -254,6 +254,13 @@ Doğrulanmış telefon: ${conversation.patientPhone || 'bilinmiyor'}.${prompt.in
       const attempts = message.attempts + 1
       const retryable = !uncertain && attempts < 3 && (!(error instanceof EvolutionError) || error.status === 429)
       const status = uncertain ? 'uncertain' : retryable ? replyText ? 'reply_ready' : 'pending' : 'failed'
+      console.error('[WhatsApp] Mesaj işleme hatası:', {
+        conversationId,
+        messageId: message.id,
+        status,
+        attempts,
+        error: error instanceof Error ? error.message.slice(0, 300) : String(error),
+      })
       await updateMessage(message.id, { status, attempts, replyText,
         availableAt: new Date(Date.now() + 10_000 * 2 ** attempts),
         error: uncertain ? 'Gönderim sonucu belirsiz. WhatsApp üzerinden kontrol edin.' : error instanceof EvolutionError ? error.message : 'AI veya işlem servisi yanıt veremedi.',

@@ -582,8 +582,164 @@
   padding: 14px;
   background: var(--card-bg);
   border: 1px solid var(--input-border);
+  border-left: 3.5px solid var(--input-border);
   border-radius: 10px;
   box-shadow: var(--pc-neo-subcard);
+}
+
+.messageTone_pending,
+.messageTone_warning {
+  border-left-color: var(--flow-node-cond-border);
+}
+
+.messageTone_processing {
+  border-left-color: var(--flow-node-field-border);
+}
+
+.messageTone_success {
+  border-left-color: var(--btn-clinic-mint-border);
+}
+
+.messageTone_staff {
+  border-left-color: var(--flow-node-action-border);
+}
+
+.messageTone_failed {
+  border-left-color: var(--danger);
+}
+
+.messageTone_neutral {
+  border-left-color: var(--input-border);
+}
+
+.messageHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--input-border);
+  background: var(--card-inner);
+  box-shadow: var(--pc-clay-pale);
+  color: var(--foreground-2) !important;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.statusPill span {
+  color: inherit !important;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.statusDotPulse {
+  animation: waStatusPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes waStatusPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+}
+
+.card .messages .statusPill_pending,
+.card .messages .statusPill_warning {
+  background: var(--flow-node-cond);
+  border-color: var(--flow-node-cond-border);
+  color: var(--flow-node-cond-text) !important;
+}
+
+.card .messages .statusPill_processing {
+  background: var(--flow-node-field);
+  border-color: var(--flow-node-field-border);
+  color: var(--flow-node-field-text) !important;
+}
+
+.card .messages .statusPill_success {
+  background: var(--btn-clinic-mint-bg);
+  border-color: var(--btn-clinic-mint-border);
+  color: var(--btn-clinic-mint-fg) !important;
+}
+
+.card .messages .statusPill_staff {
+  background: var(--flow-node-action);
+  border-color: var(--flow-node-action-border);
+  color: var(--flow-node-action-text) !important;
+}
+
+.card .messages .statusPill_failed {
+  background: var(--flow-danger-bg);
+  border-color: var(--danger);
+  color: var(--danger) !important;
+}
+
+.card .messages .statusPill_neutral {
+  background: var(--card-inner);
+  border-color: var(--input-border);
+  color: var(--foreground-2) !important;
+}
+
+.card .conversations .conversation .conversationModePill,
+.card .conversations .selected .conversationModePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--input-border);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.card .conversations .conversation .conversationModeAi,
+.card .conversations .selected .conversationModeAi {
+  background: var(--btn-clinic-mint-bg);
+  border-color: var(--btn-clinic-mint-border);
+  color: var(--btn-clinic-mint-fg) !important;
+}
+
+.card .conversations .conversation .conversationModeStaff,
+.card .conversations .selected .conversationModeStaff {
+  background: var(--flow-node-action);
+  border-color: var(--flow-node-action-border);
+  color: var(--flow-node-action-text) !important;
+}
+
+.aiReplyBox {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--card-inner);
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  box-shadow: var(--pc-neo-inset);
+}
+
+.aiReplyBox p {
+  margin: 4px 0 0;
 }
 
 .message p {
