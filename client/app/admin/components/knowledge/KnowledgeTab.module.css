@@ -135,3 +135,11 @@
 @media (max-width: 560px) {
   .cardGrid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.lockedFlow { display: grid; gap: 12px; }
+.lockedAction { composes: btn from '../../../../styles/clinic-depth.module.css'; }
+.lockedAction:disabled { background: var(--card-inner); color: var(--foreground-3); cursor: not-allowed; }
+.emptyFlow { display: grid; align-content: center; justify-items: center; gap: 12px; min-height: 180px; padding: 16px; border: 1px solid var(--input-border); border-radius: 12px; background: var(--card-inner); box-shadow: var(--pc-neo-inset); color: var(--foreground); }
+.channelFields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.channelFields:disabled :is(button, input, select, textarea) { cursor: not-allowed !important; background: var(--card-inner) !important; color: var(--foreground-3) !important; border-color: var(--input-border) !important; }
+.channelFields:disabled button span { color: var(--foreground-3) !important; }

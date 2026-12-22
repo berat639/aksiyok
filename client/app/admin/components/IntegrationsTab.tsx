@@ -807,47 +807,7 @@ export default function IntegrationsTab({ apiPrefix = '/api/admin/integrations' 
       <ManagedIntegrationCard title="Kısa Mesaj Ayarları (NetGSM)" service="sms" state={integrationStatus.sms} apiPrefix={apiPrefix} onRefresh={refreshIntegrations} onToast={showToast} />
       <ManagedIntegrationCard title="E-Posta (SMTP)" service="smtp" state={integrationStatus.smtp} apiPrefix={apiPrefix} onRefresh={refreshIntegrations} onToast={showToast} />
 
-      {isDemoLocked ? (
-        <section className={styles.card}>
-          <div className={styles.comingSoonHeader}>
-            <h3 className={styles.cardTitle}>💬 WhatsApp Business Yapay Zeka Asistanı</h3>
-            <span className={styles.comingSoonBadge}>🔒 Pro Paket Entegrasyonu</span>
-          </div>
-          <p className={styles.cardDescription}>
-            WhatsApp Business (Karekod ve Resmi Meta Bulut API) üzerinden otomatik karşılama, randevu oluşturma ve etkileşimli onay mesajları Pro pakette aktiftir.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            <button
-              type="button"
-              className={styles.saveButton}
-              onClick={() => setSubModal({ open: true, mode: 'Checkout', requestType: 'pro_upgrade', requestedPlan: 'pro' })}
-            >
-              <span>Hemen Pro Pakete Geç</span>
-            </button>
-            <button
-              type="button"
-              className={depth.btn}
-              style={{ minHeight: 40, padding: '8px 14px' }}
-              onClick={() =>
-                setSubModal({
-                  open: true,
-                  mode: 'RequestAssistant',
-                  featureTitle: 'WhatsApp Business Asistanı',
-                  requestType: 'whatsapp',
-                  requestedPlan: 'pro',
-                })
-              }
-            >
-              Pro Pakete Geçiş Başvurusu Yap
-            </button>
-          </div>
-        </section>
-      ) : (
-        <>
-          <EvolutionWhatsAppCard />
-          {/* <N8nMetaWhatsAppCard /> */}
-        </>
-      )}
+      {user?.clinicId && <EvolutionWhatsAppCard key={user.clinicId} clinicId={user.clinicId} />}
 
       <BillingIntegrationsCard />
 

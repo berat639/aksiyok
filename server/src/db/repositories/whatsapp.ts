@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../client'
+import { getClinicEntitlements } from '../../services/subscriptions'
 import { clinics, dynamicColumns, dynamicRows, dynamicTables, patients, whatsappContacts, whatsappConversations, whatsappMessages } from '../schema'
 import { openSecret, sealSecret } from '../../services/integration-secrets'
 import {
@@ -47,7 +48,7 @@ export function credentialsFor(clinic: Clinic): WhatsAppCredentials {
   }
   const automatic = automaticEvolutionConfig(clinic)
   if (automatic) return automatic
-  throw new Error('WhatsApp sunucu adresi veya bağlantı anahtarı henüz tanımlanmamış. Lütfen Sunucu Bağlantı Ayarları bölümünden bilgileri girin.')
+  throw new Error('WhatsApp bağlantı hizmeti şu anda hazır değil. Lütfen işletme yöneticinizden destek isteyin.')
 }
 export function normalizeWhatsAppTemplates(raw: unknown): WhatsAppTemplateDefinition[] {
   if (!Array.isArray(raw)) return []
@@ -93,6 +94,21 @@ export function transportForClinic(clinic: Clinic): WhatsAppTransport {
   return new EvolutionTransport(credentialsFor(clinic))
 }
 
+export function isEvolutionConnected(clinic: Clinic): boolean {
+  return clinic.whatsappProvider !== 'n8n_meta' && clinic.evolutionConnectionState === 'open'
+    && Boolean(clinic.whatsappLinkedPhone && clinic.whatsappNumberVerifiedAt)
+    && clinic.whatsappSetupStatus !== 'phone_mismatch'
+}
+
+export async function getWhatsAppFlowAvailability(id: string): Promise<{ connected: boolean }> {
+  const plan = await getClinicEntitlements(id)
+  if (!plan.features.whatsapp) return { connected: false }
+  const clinic = await getWhatsAppClinic(id)
+  if (clinic.whatsappProvider === 'n8n_meta' || !clinic.evolutionInstanceName) return { connected: false }
+  const state = await refreshWhatsAppConnection(id)
+  return { connected: state.connected }
+}
+
 export function publicWhatsAppConfig(clinic: Clinic) {
   const provider: WhatsAppProviderType = clinic.whatsappProvider === 'n8n_meta' ? 'n8n_meta' : 'evolution'
   const automatic = automaticEvolutionConfig(clinic)
@@ -101,9 +117,7 @@ export function publicWhatsAppConfig(clinic: Clinic) {
     clinicId: clinic.id, clinicName: clinic.name,
     provider,
     configured,
-    baseUrl: clinic.evolutionBaseUrl || automatic?.baseUrl || process.env.EVOLUTION_API_URL?.trim() || '',
-    instanceName: clinic.evolutionInstanceName || automatic?.instanceName || `voiceai-${clinic.id}`,
-    hasApiKey: Boolean(clinic.evolutionApiKey || automatic?.apiKey),
+    connected: isEvolutionConnected(clinic),
     enabled: clinic.whatsappEnabled, aiEnabled: clinic.whatsappAiEnabled,
     connectionState: provider === 'n8n_meta'
       ? ((clinic.n8nSendWebhookUrl || DEFAULT_N8N_SEND_WEBHOOK_URL) && clinic.n8nInboundSecret ? 'open' : 'unconfigured')
@@ -264,89 +278,19 @@ export async function saveN8nWhatsAppConfig(
 
   return publicN8nWhatsAppConfig(updated, revealedSecret)
 }
-export async function saveWhatsAppConfig(
-  id: string,
-  input: {
-    baseUrl?: string
-    instanceName?: string
-    apiKey?: string
-    expectedPhone?: string
-    enabled?: boolean
-    aiEnabled?: boolean
-  },
-) {
-  await ensureWhatsAppSetupSchema()
-  const clinic = await ensureAutomaticEvolutionConfig(id)
-  const automatic = automaticEvolutionConfig(clinic)
-  const rawBaseUrl = input.baseUrl?.trim() || clinic.evolutionBaseUrl || automatic?.baseUrl || process.env.EVOLUTION_API_URL?.trim() || ''
-  if (!rawBaseUrl) throw new Error('WhatsApp sunucu adresini girin.')
-  const baseUrl = validateEvolutionUrl(rawBaseUrl)
-  const instanceName = (input.instanceName?.trim() || clinic.evolutionInstanceName || automatic?.instanceName || `voiceai-${clinic.id}`).trim()
-  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(instanceName)) throw new Error('Bağlantı adı 1–80 harf, rakam, tire veya alt çizgi içermeli.')
-  const identityChanged = clinic.evolutionBaseUrl !== baseUrl || clinic.evolutionInstanceName !== instanceName
-  if (identityChanged && clinic.evolutionInstanceName) {
-    const [active] = await db.select({ id: whatsappMessages.id }).from(whatsappMessages)
-      .innerJoin(whatsappConversations, eq(whatsappMessages.conversationId, whatsappConversations.id))
-      .where(and(eq(whatsappConversations.clinicId, id), sql`${whatsappMessages.status} IN ('pending','processing','reply_ready','sending','uncertain')`)).limit(1)
-    if (active) throw new Error('Bağlantıyı değiştirmeden önce bekleyen gönderimleri sonuçlandırın.')
-  }
-  const apiKey = input.apiKey?.trim()
-    ? sealSecret(input.apiKey.trim())
-    : clinic.evolutionApiKey || (automatic ? sealSecret(automatic.apiKey) : null)
-  if (!apiKey) throw new Error('WhatsApp bağlantı anahtarını girin.')
-  const expectedPhone = input.expectedPhone !== undefined
-    ? (input.expectedPhone.trim() ? normalizePhone(input.expectedPhone.trim()) : null)
-    : clinic.whatsappExpectedPhone
-  const nextEnabled = input.enabled !== undefined ? input.enabled : clinic.whatsappEnabled
-  const nextAiEnabled = input.aiEnabled !== undefined ? input.aiEnabled : clinic.whatsappAiEnabled
-  const [updated] = await db.update(clinics).set({
-    evolutionBaseUrl: baseUrl,
-    evolutionInstanceName: instanceName,
-    evolutionApiKey: apiKey,
-    evolutionWebhookSecret: identityChanged || !clinic.evolutionWebhookSecret ? sealSecret(randomBytes(32).toString('hex')) : clinic.evolutionWebhookSecret,
-    evolutionConnectionState: identityChanged ? 'unconfigured' : clinic.evolutionConnectionState,
-    whatsappExpectedPhone: expectedPhone,
-    whatsappSetupStatus: expectedPhone && clinic.whatsappSetupStatus === 'not_started' ? 'ready' : clinic.whatsappSetupStatus,
-    whatsappEnabled: nextEnabled,
-    whatsappAiEnabled: nextAiEnabled,
-  }).where(eq(clinics.id, id)).returning()
-  return publicWhatsAppConfig(updated)
-}
-
-/** Fill missing tenant settings from the shared Evolution configuration or existing clinics. */
+/** Reserve one stable provider identity per tenant. Platform keys stay in the server environment. */
 export async function ensureAutomaticEvolutionConfig(id: string): Promise<Clinic> {
   return db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`evolution:${id}`}, 0))`)
     const [clinic] = await tx.select().from(clinics).where(eq(clinics.id, id))
     if (!clinic) throw new Error('İşletme bulunamadı.')
-    if (clinic.evolutionBaseUrl && clinic.evolutionApiKey && clinic.evolutionInstanceName && clinic.evolutionWebhookSecret) return clinic
-
-    const automatic = automaticEvolutionConfig(clinic)
-    let donorBaseUrl: string | null = null
-    let donorApiKey: string | null = null
-    if (!clinic.evolutionBaseUrl || !clinic.evolutionApiKey) {
-      const [donor] = await tx.select({
-        evolutionBaseUrl: clinics.evolutionBaseUrl,
-        evolutionApiKey: clinics.evolutionApiKey,
-      }).from(clinics).where(sql`${clinics.evolutionBaseUrl} IS NOT NULL AND ${clinics.evolutionApiKey} IS NOT NULL`).limit(1)
-      donorBaseUrl = donor?.evolutionBaseUrl || null
-      donorApiKey = donor?.evolutionApiKey || null
-    }
-
-    const envUrlRaw = process.env.EVOLUTION_API_URL?.trim()
-    let envBaseUrl: string | null = null
-    if (envUrlRaw) {
-      try { envBaseUrl = validateEvolutionUrl(envUrlRaw) } catch {}
-    }
-
-    const nextBaseUrl = clinic.evolutionBaseUrl || automatic?.baseUrl || donorBaseUrl || envBaseUrl || null
-    const nextApiKey = clinic.evolutionApiKey || (automatic?.apiKey ? sealSecret(automatic.apiKey) : null) || donorApiKey || null
-    const nextInstanceName = clinic.evolutionInstanceName || automatic?.instanceName || `voiceai-${clinic.id}`
+    const nextBaseUrl = clinic.evolutionBaseUrl || automaticEvolutionConfig(clinic)?.baseUrl || null
+    if (clinic.evolutionBaseUrl === nextBaseUrl && clinic.evolutionInstanceName && clinic.evolutionWebhookSecret) return clinic
+    const nextInstanceName = clinic.evolutionInstanceName || `voiceai-${clinic.id}`
     const nextWebhookSecret = clinic.evolutionWebhookSecret || sealSecret(randomBytes(32).toString('hex'))
 
     const [updated] = await tx.update(clinics).set({
       evolutionBaseUrl: nextBaseUrl,
-      evolutionApiKey: nextApiKey,
       evolutionInstanceName: nextInstanceName,
       evolutionWebhookSecret: nextWebhookSecret,
     }).where(eq(clinics.id, id)).returning()
@@ -424,7 +368,7 @@ async function resolveLinkedWhatsAppPhone(creds: WhatsAppCredentials): Promise<s
     const matched = list.find(item => {
       const inst = item?.instance ?? item
       return (inst?.name || inst?.instanceName || item?.name || item?.instanceName) === creds.instanceName
-    }) ?? list[0]
+    })
     return linkedWhatsAppPhone(matched)
   } catch {
     return null
@@ -433,14 +377,12 @@ async function resolveLinkedWhatsAppPhone(creds: WhatsAppCredentials): Promise<s
 
 /** Reads provider state only. It never creates an instance or rewrites its webhook. */
 export async function refreshWhatsAppConnection(id: string) {
-  await ensureWhatsAppSetupSchema()
-  const clinic = await ensureAutomaticEvolutionConfig(id)
-  let creds: WhatsAppCredentials
-  try {
-    creds = credentialsFor(clinic)
-  } catch {
-    return publicWhatsAppConfig(clinic)
+  const clinic = await getWhatsAppClinic(id)
+  if (clinic.whatsappProvider === 'n8n_meta') return publicWhatsAppConfig(clinic)
+  if (!clinic.evolutionInstanceName || !((clinic.evolutionBaseUrl && clinic.evolutionApiKey) || automaticEvolutionConfig(clinic))) {
+    return publicWhatsAppConfig({ ...clinic, evolutionConnectionState: 'unconfigured' })
   }
+  const creds = credentialsFor(clinic)
   let connectionState = 'unconfigured'
   try {
     const state = await evolutionRequest<{ instance?: { state?: string; status?: string }; state?: string }>(creds,
@@ -449,46 +391,35 @@ export async function refreshWhatsAppConnection(id: string) {
   } catch (error) {
     if (!(error instanceof EvolutionError) || ![400, 404].includes(error.status)) throw error
   }
-  let linkedPhone: string | null = clinic.whatsappLinkedPhone
-  let setupStatus = clinic.whatsappSetupStatus
-  let numberVerifiedAt = clinic.whatsappNumberVerifiedAt
-  let whatsappEnabled = clinic.whatsappEnabled
-  let whatsappAiEnabled = clinic.whatsappAiEnabled
-  let adoptedExpectedPhone: string | null = clinic.whatsappExpectedPhone
-  if (connectionState === 'open') {
-    const resolvedPhone = await resolveLinkedWhatsAppPhone(creds)
-    linkedPhone = resolvedPhone || clinic.whatsappLinkedPhone || clinic.whatsappExpectedPhone || null
-    if (!adoptedExpectedPhone && linkedPhone) {
-      adoptedExpectedPhone = linkedPhone
-    }
-    const expectedPhone = adoptedExpectedPhone || linkedPhone
-    if (linkedPhone && expectedPhone && !phonesMatch(linkedPhone, expectedPhone)) {
-      setupStatus = 'phone_mismatch'
-      numberVerifiedAt = null
-      whatsappEnabled = false
-      whatsappAiEnabled = false
-    } else {
-      numberVerifiedAt = clinic.whatsappNumberVerifiedAt || new Date()
-      if (['not_started', 'ready', 'phone_verifying', 'phone_mismatch', 'test_pending', 'test_verified'].includes(setupStatus)) {
-        setupStatus = 'phone_verified'
-      }
-    }
+  const linkedPhone = connectionState === 'open' ? await resolveLinkedWhatsAppPhone(creds) : null
+  const mismatch = Boolean(linkedPhone && clinic.whatsappExpectedPhone && !phonesMatch(linkedPhone, clinic.whatsappExpectedPhone))
+  const verified = connectionState === 'open' && Boolean(linkedPhone) && !mismatch
+  // Evolution can report open before it publishes the owner of the paired device.
+  if (connectionState === 'open' && !verified) connectionState = mismatch ? 'close' : 'connecting'
+  const activate = verified && clinic.whatsappSetupStatus === 'qr_pending'
+  if (!activate && clinic.evolutionConnectionState === connectionState && clinic.whatsappLinkedPhone === linkedPhone
+    && Boolean(clinic.whatsappNumberVerifiedAt) === verified && (!mismatch || clinic.whatsappSetupStatus === 'phone_mismatch')) {
+    return publicWhatsAppConfig(clinic)
   }
   const [updated] = await db.update(clinics).set({
     evolutionConnectionState: connectionState,
     whatsappLinkedPhone: linkedPhone,
-    whatsappExpectedPhone: adoptedExpectedPhone,
-    whatsappSetupStatus: setupStatus,
-    whatsappNumberVerifiedAt: numberVerifiedAt,
-    whatsappEnabled,
-    whatsappAiEnabled,
-  })
-    .where(eq(clinics.id, clinic.id)).returning()
-  return publicWhatsAppConfig(updated)
+    whatsappNumberVerifiedAt: verified ? clinic.whatsappNumberVerifiedAt || new Date() : null,
+    ...(mismatch ? { whatsappSetupStatus: 'phone_mismatch' } : {}),
+    ...(activate ? {
+      whatsappSetupStatus: 'active',
+      whatsappEnabled: clinic.whatsappActivatedAt ? clinics.whatsappEnabled : true,
+      whatsappAiEnabled: clinic.whatsappActivatedAt ? clinics.whatsappAiEnabled : true,
+      whatsappActivatedAt: sql`coalesce(${clinics.whatsappActivatedAt}, now())`,
+    } : {}),
+  }).where(and(eq(clinics.id, id), eq(clinics.whatsappSetupStatus, clinic.whatsappSetupStatus),
+    eq(clinics.evolutionConnectionState, clinic.evolutionConnectionState))).returning()
+  return publicWhatsAppConfig(updated || await getWhatsAppClinic(id))
 }
 
 export async function activateWhatsApp(id: string, userId: string) {
-  await refreshWhatsAppConnection(id).catch(() => {})
+  const state = await refreshWhatsAppConnection(id)
+  if (!state.connected) throw new Error('WhatsApp bağlantısı henüz doğrulanmadı.')
   const clinic = await getWhatsAppClinic(id)
   if (clinic.evolutionConnectionState !== 'open') throw new Error('WhatsApp bağlantısı açık değil.')
   if (clinic.whatsappExpectedPhone && clinic.whatsappLinkedPhone && !phonesMatch(clinic.whatsappLinkedPhone, clinic.whatsappExpectedPhone)) {
@@ -512,7 +443,7 @@ export async function activateWhatsApp(id: string, userId: string) {
 export async function updateWhatsAppPreferences(id: string, input: { enabled: boolean; aiEnabled: boolean }) {
   const state = await refreshWhatsAppConnection(id)
   const clinic = await getWhatsAppClinic(id)
-  if ((input.enabled || input.aiEnabled) && state.connectionState !== 'open') {
+  if ((input.enabled || input.aiEnabled) && (state.provider === 'n8n_meta' ? state.connectionState !== 'open' : !state.connected)) {
     throw new Error('Bu ayarları açmak için aktif bir WhatsApp bağlantısı gerekli.')
   }
   if (
@@ -525,10 +456,6 @@ export async function updateWhatsAppPreferences(id: string, input: { enabled: bo
   }
   const nextEnabled = Boolean(input.enabled || input.aiEnabled)
   const nextAiEnabled = Boolean(nextEnabled && input.aiEnabled)
-
-  if (nextEnabled && clinic.whatsappProvider !== 'n8n_meta') {
-    await ensureEvolutionInstance(id).catch(() => {})
-  }
 
   if (nextAiEnabled) {
     // Ensure any previously auto-paused conversations are unpaused when AI auto-replies are enabled.
@@ -543,6 +470,7 @@ export async function updateWhatsAppPreferences(id: string, input: { enabled: bo
     whatsappEnabled: nextEnabled,
     whatsappAiEnabled: nextAiEnabled,
     whatsappSetupStatus: nextEnabled ? 'active' : clinic.whatsappSetupStatus,
+    whatsappActivatedAt: clinic.whatsappActivatedAt || new Date(),
     whatsappNumberVerifiedAt: clinic.whatsappNumberVerifiedAt || (state.connectionState === 'open' ? new Date() : null),
     whatsappExpectedPhone: clinic.whatsappExpectedPhone || verifiedPhone,
     whatsappLinkedPhone: verifiedPhone,
@@ -558,7 +486,8 @@ export async function disconnectWhatsApp(id: string) {
   catch (error) { if (!(error instanceof EvolutionError) || error.status !== 404) throw error }
   const [updated] = await db.update(clinics).set({
     evolutionConnectionState: 'close', whatsappSetupStatus: 'ready', whatsappLinkedPhone: null,
-    whatsappNumberVerifiedAt: null, whatsappEnabled: false, whatsappAiEnabled: false,
+    whatsappNumberVerifiedAt: null, whatsappEnabled: false, whatsappAiEnabled: false, whatsappActivatedAt: null,
+    whatsappExpectedPhone: null,
   }).where(eq(clinics.id, id)).returning()
   return publicWhatsAppConfig(updated)
 }
@@ -628,46 +557,19 @@ export async function ensureWhatsAppSetupSchema() {
 }
 
 /** An explicit QR retry replaces a previously mismatched linked device first. */
-export async function prepareWhatsAppQr(
-  id: string,
-  options?: { expectedPhone?: string; baseUrl?: string; apiKey?: string; instanceName?: string },
-): Promise<Clinic> {
+export async function prepareWhatsAppQr(id: string): Promise<Clinic> {
   await ensureWhatsAppSetupSchema()
-  let clinic = await ensureAutomaticEvolutionConfig(id)
-  if (options && (options.expectedPhone !== undefined || options.baseUrl || options.apiKey || options.instanceName)) {
-    const patch: Partial<typeof clinics.$inferInsert> = {}
-    if (options.expectedPhone && options.expectedPhone.trim()) {
-      patch.whatsappExpectedPhone = normalizePhone(options.expectedPhone.trim())
-      if (clinic.whatsappSetupStatus === 'not_started') patch.whatsappSetupStatus = 'ready'
-    }
-    if (options.baseUrl && options.baseUrl.trim()) {
-      patch.evolutionBaseUrl = validateEvolutionUrl(options.baseUrl.trim())
-    }
-    if (options.apiKey && options.apiKey.trim()) {
-      patch.evolutionApiKey = sealSecret(options.apiKey.trim())
-    }
-    if (options.instanceName && options.instanceName.trim()) {
-      const cleanInst = options.instanceName.trim()
-      if (!/^[a-zA-Z0-9_-]{1,80}$/.test(cleanInst)) {
-        throw new Error('Bağlantı adı 1–80 harf, rakam, tire veya alt çizgi içermeli.')
-      }
-      patch.evolutionInstanceName = cleanInst
-    }
-    if (Object.keys(patch).length > 0) {
-      const [saved] = await db.update(clinics).set(patch).where(eq(clinics.id, id)).returning()
-      if (saved) clinic = saved
-    }
-  }
+  const clinic = await ensureAutomaticEvolutionConfig(id)
+  if (clinic.whatsappProvider === 'n8n_meta') throw new Error('Bu işletme farklı bir WhatsApp bağlantısı kullanıyor.')
   if (clinic.whatsappSetupStatus === 'phone_mismatch') {
     const creds = credentialsFor(clinic)
     await evolutionRequest(creds, `/instance/logout/${encodeURIComponent(creds.instanceName)}`, undefined, 'DELETE').catch(() => {})
-    const [updated] = await db.update(clinics).set({
-      evolutionConnectionState: 'close', whatsappSetupStatus: 'ready', whatsappLinkedPhone: null,
-      whatsappNumberVerifiedAt: null, whatsappEnabled: false, whatsappAiEnabled: false,
-    }).where(eq(clinics.id, id)).returning()
-    clinic = updated
   }
-  return ensureEvolutionInstance(clinic.id)
+  await ensureEvolutionInstance(clinic.id)
+  if (isEvolutionConnected(clinic)) return clinic
+  const [pending] = await db.update(clinics).set({ whatsappSetupStatus: 'qr_pending' })
+    .where(eq(clinics.id, id)).returning()
+  return pending
 }
 
 /** Idempotently create the clinic instance and keep its webhook up to date. */
@@ -742,7 +644,7 @@ export async function ensureEvolutionInstance(id: string): Promise<Clinic> {
         try {
           await evolutionRequest(creds, '/webhook/instance', { instanceName: creds.instanceName, ...webhook })
         } catch {
-          // Webhook configuration format varies across custom Evolution API versions
+          throw new Error('WhatsApp mesaj bağlantısı kurulamadı. Lütfen tekrar deneyin.')
         }
       }
     }

@@ -1,15 +1,15 @@
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { db } from '../db/client'
 import { clinics } from '../db/schema'
-import { credentialsFor } from '../db/repositories/whatsapp'
+import { credentialsFor, isEvolutionConnected } from '../db/repositories/whatsapp'
 import { getSetting } from '../db/repositories/settings'
 import { getActiveFlow } from '../db/repositories/flows'
 import { evolutionRequest, normalizePhone, sendWhatsAppText } from '../integrations/whatsapp'
-import { currentClinicId } from '../tenancy/context'
+import { requireClinicId } from '../tenancy/context'
 
 export async function sendLocationToCaller(phone: string): Promise<void> {
   const destination = normalizePhone(phone)
-  const tenantClinicId = currentClinicId()
+  const tenantClinicId = requireClinicId()
 
   const [
     settingUrl,
@@ -28,9 +28,7 @@ export async function sendLocationToCaller(phone: string): Promise<void> {
     getSetting('whatsapp.location_lat'),
     getSetting('whatsapp.location_lng'),
     getActiveFlow('inbound').catch(() => null),
-    tenantClinicId
-      ? db.select().from(clinics).where(eq(clinics.id, tenantClinicId)).limit(1).then(rows => rows[0])
-      : db.select().from(clinics).where(and(eq(clinics.isActive, true), eq(clinics.whatsappEnabled, true))).limit(1).then(rows => rows[0]),
+    db.select().from(clinics).where(eq(clinics.id, tenantClinicId)).limit(1).then(rows => rows[0]),
   ])
 
   const locNode = activeFlow?.nodes?.find(n => n.type === 'ACTION' && n.data?.action === 'send_wa_location')
@@ -50,7 +48,7 @@ export async function sendLocationToCaller(phone: string): Promise<void> {
   }
 
   if (!locationUrl && !address) throw new Error('İşletme konumu tanımlı değil.')
-  if (!clinic || !clinic.evolutionInstanceName) throw new Error('Aktif WhatsApp bağlantısı bulunamadı.')
+  if (!clinic?.isActive || !clinic.whatsappEnabled || !isEvolutionConnected(clinic)) throw new Error('Aktif WhatsApp bağlantısı bulunamadı.')
 
   const creds = credentialsFor(clinic)
   const latNum = Number(latRaw)

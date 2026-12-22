@@ -416,7 +416,7 @@ export default function YoneticiPage() {
           {tab === 'calendar' && <CalendarTab onNavigateToClinicStaff={() => setTab('klinik')} />}
           {tab === 'patients' && <PatientsTab />}
           {tab === 'incoming' && <GelenKayitlarTab />}
-          {tab === 'knowledge' && <KnowledgeTab />}
+          {tab === 'knowledge' && <KnowledgeTab key={user?.clinicId} canManageWhatsApp={Boolean(canEditBusiness && isletmeAccess.ayarlar.visible)} />}
           {tab === 'vip' && <VipAssistantTab />}
           {tab === 'platform-clinics' && user?.canManagePlatform && <PlatformClinicsTab />}
         </div>

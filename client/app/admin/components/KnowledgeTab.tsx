@@ -288,7 +288,48 @@ type ConfirmState =
 
 const URL_KEYS = ['kb_q', 'kb_cat', 'kb_dir', 'kb_sort', 'kb_order', 'kb_page', 'kb_size'] as const
 
-export default function KnowledgeTab() {
+type WhatsAppAvailability = 'checking' | 'connected' | 'disconnected' | 'unavailable'
+
+function useWhatsAppAvailability(selected: boolean) {
+  const [status, setStatus] = useState<WhatsAppAvailability>('checking')
+  useEffect(() => {
+    if (!selected) {
+      setStatus('checking')
+      return
+    }
+    const controller = new AbortController()
+    let checking = false
+    const check = async () => {
+      if (checking || document.hidden) return
+      checking = true
+      try {
+        const response = await fetch('/api/admin/flow/whatsapp-availability', { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw new Error()
+        const data = await response.json()
+        if (!controller.signal.aborted) setStatus(data.connected === true ? 'connected' : 'disconnected')
+      } catch {
+        if (!controller.signal.aborted) setStatus('unavailable')
+      } finally {
+        checking = false
+      }
+    }
+    void check()
+    const timer = window.setInterval(check, 15000)
+    window.addEventListener('focus', check)
+    window.addEventListener('clinic:whatsapp-status-changed', check)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('clinic:whatsapp-status-changed', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [selected])
+  return status
+}
+
+export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageWhatsApp?: boolean }) {
   const [docs, setDocs] = useState<KnowledgeDoc[]>([])
   const [totalEmbedded, setTotalEmbedded] = useState(0)
   const [needsReindexCount, setNeedsReindexCount] = useState(0)
@@ -320,6 +361,17 @@ export default function KnowledgeTab() {
 
   const [outboundCallerId, setOutboundCallerId] = useState('08503096119')
   const [flowDirection, setFlowDirection] = useState<'inbound' | 'outbound' | 'web' | 'whatsapp'>('inbound')
+
+  const whatsappStatus = useWhatsAppAvailability(flowDirection === 'whatsapp')
+  const whatsappLocked = flowDirection === 'whatsapp' && whatsappStatus !== 'connected'
+  const whatsappNotice = whatsappStatus === 'checking' ? 'WhatsApp bağlantısı kontrol ediliyor…'
+    : whatsappStatus === 'unavailable' ? 'WhatsApp bağlantısı kontrol edilemedi.' : 'WhatsApp bağlı değil'
+  useEffect(() => {
+    if (window.location.hash === '#whatsapp-akisi') {
+      setFlowDirection('whatsapp')
+      document.getElementById('whatsapp-akisi')?.scrollIntoView({ block: 'start' })
+    }
+  }, [])
 
   // Dış arama
   const [callModalOpen, setCallModalOpen] = useState(false)
@@ -765,6 +817,7 @@ export default function KnowledgeTab() {
         <div className={s.stack}>
           <VoiceAiSettings
             onToast={showToast}
+            whatsappLockNotice={whatsappLocked ? whatsappNotice : undefined}
             activeDirection={flowDirection}
             onDirectionChange={setFlowDirection}
           />
@@ -772,7 +825,7 @@ export default function KnowledgeTab() {
       </div>
 
       {/* Konuşma akışı */}
-      <div className={`${d.card} ${s.stack}`}>
+      <div id="whatsapp-akisi" className={`${d.card} ${s.stack}`}>
         <div className={s.spread}>
           <div>
             <h3 className={s.h3}>🔀 Konuşma Akışı Senaryoları</h3>
@@ -780,16 +833,37 @@ export default function KnowledgeTab() {
           </div>
           <Segment value={flowDirection} onChange={setFlowDirection} label="Akış türü" options={flowOptions} />
         </div>
-        <div className={s.flowNotice}>
-          {flowDirection === 'inbound'
-            ? '📞 Şu an Telefon (Santral) Gelen Arama akışı düzenleniyor — arayan numara (CallerID) otomatik algılanır, santral dahiliye aktarım ve randevu adımları paralel çalışır.'
-            : flowDirection === 'outbound'
-            ? '📤 Şu an Telefon (Santral) Giden Arama akışı düzenleniyor — asistanın yaptığı dış arama, memnuniyet anketi ve takip senaryosu.'
-            : flowDirection === 'web'
-            ? '🌐 Şu an Web Sesli Asistan akışı düzenleniyor — telefon santralinden bağımsız olarak tarayıcı üzerinden en kısa yoldan randevu ve bilgi veren paralel akış.'
-            : '💬 Şu an WhatsApp asistan akışı düzenleniyor — WhatsApp üzerinden gelen hasta mesajlarında uygulanacak konuşma akışı.'}
-        </div>
-        <FlowBuilder key={flowDirection} direction={flowDirection} />
+        {whatsappLocked ? (
+          <div className={s.lockedFlow}>
+            <div className={s.row} aria-label="WhatsApp akış işlemleri">
+              {['Adım ekle', 'Akışı dene', 'Kaydet'].map(label => (
+                <button key={label} type="button" className={s.lockedAction} disabled>{label}</button>
+              ))}
+            </div>
+            <div className={s.emptyFlow} role="status" aria-live="polite">
+              <strong>{whatsappNotice}</strong>
+              {whatsappStatus === 'disconnected' && (canManageWhatsApp
+                ? <a className={d.btnPrimary} href="?tab=integrations#whatsapp-baglantisi">WhatsApp’ı bağla</a>
+                : <span>Bağlantı için işletme yöneticinize başvurun.</span>)}
+              {whatsappStatus === 'unavailable' && (
+                <button type="button" className={d.btn} onClick={() => window.dispatchEvent(new Event('clinic:whatsapp-status-changed'))}>Tekrar dene</button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className={s.flowNotice}>
+              {flowDirection === 'inbound'
+                ? '📞 Şu an Telefon (Santral) Gelen Arama akışı düzenleniyor — arayan numara (CallerID) otomatik algılanır, santral dahiliye aktarım ve randevu adımları paralel çalışır.'
+                : flowDirection === 'outbound'
+                ? '📤 Şu an Telefon (Santral) Giden Arama akışı düzenleniyor — asistanın yaptığı dış arama, memnuniyet anketi ve takip senaryosu.'
+                : flowDirection === 'web'
+                ? '🌐 Şu an Web Sesli Asistan akışı düzenleniyor — telefon santralinden bağımsız olarak tarayıcı üzerinden en kısa yoldan randevu ve bilgi veren paralel akış.'
+                : '💬 Şu an WhatsApp asistan akışı düzenleniyor — WhatsApp üzerinden gelen hasta mesajlarında uygulanacak konuşma akışı.'}
+            </div>
+            <FlowBuilder key={flowDirection} direction={flowDirection} />
+          </>
+        )}
       </div>
 
       {/* Önizleme çekmecesi */}

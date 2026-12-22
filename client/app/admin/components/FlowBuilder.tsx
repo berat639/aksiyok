@@ -2814,7 +2814,15 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     setLoaded(false)
     lastReboundSignatureRef.current = ''
     fetch(`/api/admin/flow?direction=${direction}`)
-      .then(r => r.json())
+      .then(r => {
+        if (!r.ok) {
+          if (direction === 'whatsapp' && [409, 503].includes(r.status)) {
+            window.dispatchEvent(new Event('clinic:whatsapp-status-changed'))
+          }
+          throw new Error('Akış yüklenemedi.')
+        }
+        return r.json()
+      })
       .then(data => {
         let initialNodes: Node[] = []
         let initialEdges: Edge[] = []
@@ -2963,6 +2971,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          direction,
           graphHash,
           nodeId,
           summary: { does: summary.does, when: summary.when, next: summary.next, warnings: summary.warnings },

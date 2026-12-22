@@ -4,6 +4,7 @@ import { clinics, patients, whatsappConversations, whatsappMessages } from '../d
 import {
   credentialsFor,
   getWhatsAppClinic,
+  isEvolutionConnected,
   normalizeWhatsAppTemplates,
   patientPhoneMatches,
   resolveActiveWhatsAppInstanceName,
@@ -95,7 +96,7 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
       await revokeContactConsent(clinic.id, conversation.patientPhone, ['whatsapp'])
     }
     const activeInstanceName = resolveActiveWhatsAppInstanceName(clinic)
-    if (!clinic.whatsappEnabled || activeInstanceName !== conversation.instanceName ||
+    if (!clinic.whatsappEnabled || (clinic.whatsappProvider !== 'n8n_meta' && !isEvolutionConnected(clinic)) || activeInstanceName !== conversation.instanceName ||
       (!optOut && (conversation.aiPaused || (message.direction === 'inbound' && !clinic.whatsappAiEnabled)))) {
       await updateMessage(message.id, { status: 'held' })
       if (message.direction === 'notification') await recordDelivery(clinic.id, message.externalId, 'blocked')
@@ -191,7 +192,7 @@ Doğrulanmış telefon: ${conversation.patientPhone || 'bilinmiyor'}.${prompt.in
       // Re-read global controls immediately before the externally visible action.
       const currentClinic = await getWhatsAppClinic(clinic.id)
       const currentInstanceName = resolveActiveWhatsAppInstanceName(currentClinic)
-      if (!currentClinic.whatsappEnabled || currentInstanceName !== conversation.instanceName) {
+      if (!currentClinic.whatsappEnabled || (currentClinic.whatsappProvider !== 'n8n_meta' && !isEvolutionConnected(currentClinic)) || currentInstanceName !== conversation.instanceName) {
         await updateMessage(message.id, { status: 'held' })
         if (message.direction === 'notification') await recordDelivery(clinic.id, message.externalId, 'blocked')
         continue

@@ -64,7 +64,7 @@ export const PLAN_CATALOG: Record<PlanId, PlanDefinition> = {
       webAssistant: true,
       inboundCalls: false,
       outboundCalls: false,
-      whatsapp: false,
+      whatsapp: true,
       staffModule: false,
       financeModule: false,
       inventoryModule: false,

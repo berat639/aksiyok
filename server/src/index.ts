@@ -1,5 +1,6 @@
 import { platformIntegrations } from './api/platform-integrations'
 import { whatsappPlugin } from './api/whatsapp'
+import { getWhatsAppFlowAvailability } from './db/repositories/whatsapp'
 import { knowledgePlugin } from './api/knowledge'
 import { ALLOWED_LIVE_MODELS, DEFAULT_LIVE_MODEL, resolveLiveModel, buildSystemPrompt } from './services/assistant-config'
 import { Elysia } from 'elysia'
@@ -79,6 +80,16 @@ import {
 import { authenticateRequest, verifyToken } from './middleware/auth'
 
 const callerRegistry = new Map<string, { phone: string; channel?: string; direction?: string; clinicId: string; hostname: string }>()
+
+async function whatsappFlowGuard(direction: unknown): Promise<Response | undefined> {
+  if (String(direction ?? '').trim().toLowerCase() !== 'whatsapp') return
+  try {
+    const { connected } = await getWhatsAppFlowAvailability(requireClinicId())
+    if (!connected) return Response.json({ error: 'WhatsApp bağlı değil', code: 'WHATSAPP_DISCONNECTED' }, { status: 409 })
+  } catch {
+    return Response.json({ error: 'WhatsApp bağlantısı kontrol edilemedi.', code: 'WHATSAPP_STATUS_UNAVAILABLE' }, { status: 503 })
+  }
+}
 
 function ensureDentalTemplateAccess(set: { status?: number | string }) {
   if (currentBusinessTemplate() === 'dental_clinic') return null
@@ -1961,6 +1972,14 @@ const app = new Elysia()
   .put('/api/admin/settings/assistants', async ({ body, set }) => {
     const { validateAssistantChannelsConfig, saveAssistantChannelsConfig } = await import('./services/voice-settings')
     const config = (body ?? {}) as Record<string, unknown>
+    if (config.whatsapp !== undefined) {
+      const blocked = await whatsappFlowGuard('whatsapp')
+      if (blocked) {
+        if (!['inbound', 'web', 'outbound'].includes(String(config.channel))) return blocked
+        // Older clients include every channel when saving a single channel.
+        delete config.whatsapp
+      }
+    }
     const validation = validateAssistantChannelsConfig(config)
     if (!validation.valid) {
       set.status = 400
@@ -2082,7 +2101,18 @@ const app = new Elysia()
   })
 
   // ── Conversation Flow API ─────────────────────────────────────────────────
+  .get('/api/admin/flow/whatsapp-availability', async ({ set }) => {
+    set.headers['cache-control'] = 'no-store'
+    try {
+      return await getWhatsAppFlowAvailability(requireClinicId())
+    } catch {
+      set.status = 503
+      return { error: 'WhatsApp bağlantısı kontrol edilemedi.' }
+    }
+  })
   .get('/api/admin/flow', async ({ query }) => {
+    const blocked = await whatsappFlowGuard(query.direction)
+    if (blocked) return blocked
     const { getActiveFlow } = await import('./db/repositories/flows')
     const direction = (query.direction as string) || 'inbound'
     const flow = await getActiveFlow(direction)
@@ -2090,6 +2120,8 @@ const app = new Elysia()
   })
 
   .put('/api/admin/flow', async ({ body, query, set }) => {
+    const blocked = await whatsappFlowGuard(query.direction)
+    if (blocked) return blocked
     const { nodes, edges } = (body ?? {}) as { nodes?: unknown[]; edges?: unknown[] }
     const direction = (query.direction as string) || 'inbound'
     if (!Array.isArray(nodes) || !Array.isArray(edges)) {
@@ -2121,6 +2153,8 @@ const app = new Elysia()
   })
 
   .put('/api/admin/flow/runtime', async ({ body, set }) => {
+    const blocked = await whatsappFlowGuard((body as { direction?: string } | null)?.direction)
+    if (blocked) return blocked
     const payload = (body ?? {}) as { mode?: string; direction?: string }
     const mode = payload.mode
     if (!['legacy', 'observe', 'active'].includes(String(mode))) {
@@ -2154,6 +2188,8 @@ const app = new Elysia()
   })
 
   .post('/api/admin/flow/simulate', async ({ body, set }) => {
+    const blocked = await whatsappFlowGuard((body as { direction?: string } | null)?.direction)
+    if (blocked) return blocked
     try {
       const { runFlowSimulationStep } = await import('./services/flow-simulator')
       return await runFlowSimulationStep((body || {}) as any)
@@ -2164,6 +2200,8 @@ const app = new Elysia()
   })
 
   .post('/api/admin/flow/explain-node', async ({ body, set }) => {
+    const blocked = await whatsappFlowGuard((body as { direction?: string } | null)?.direction)
+    if (blocked) return blocked
     try {
       const payload = (body ?? {}) as {
         graphHash?: string
@@ -2192,6 +2230,8 @@ const app = new Elysia()
   })
 
   .get('/api/admin/flow/ai-chat', async ({ query, set }) => {
+    const blocked = await whatsappFlowGuard(query.direction)
+    if (blocked) return blocked
     try {
       const { parseFlowDirection, listFlowAiMessages } = await import('./db/repositories/flow-ai-chat')
       const direction = parseFlowDirection((query as Record<string, unknown>)?.direction)
@@ -2208,6 +2248,8 @@ const app = new Elysia()
   })
 
   .post('/api/admin/flow/ai-chat', async ({ body, cookie, request, set }) => {
+    const blocked = await whatsappFlowGuard((body as { direction?: string } | null)?.direction)
+    if (blocked) return blocked
     try {
       const user = await authenticateRequest(cookie.token?.value as string | undefined, request)
       const payload = (body ?? {}) as {
@@ -2237,6 +2279,8 @@ const app = new Elysia()
   })
 
   .post('/api/admin/flow/ai-chat/revert', async ({ body, set }) => {
+    const blocked = await whatsappFlowGuard((body as { direction?: string } | null)?.direction)
+    if (blocked) return blocked
     try {
       const payload = (body ?? {}) as { direction?: string; messageId?: string }
       const { parseFlowDirection, revertFlowAiTurn } = await import('./db/repositories/flow-ai-chat')
@@ -2258,6 +2302,8 @@ const app = new Elysia()
   })
 
   .delete('/api/admin/flow/ai-chat', async ({ query, set }) => {
+    const blocked = await whatsappFlowGuard(query.direction)
+    if (blocked) return blocked
     try {
       const { parseFlowDirection, clearFlowAiMessages } = await import('./db/repositories/flow-ai-chat')
       const direction = parseFlowDirection((query as Record<string, unknown>)?.direction)

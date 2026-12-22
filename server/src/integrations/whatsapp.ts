@@ -125,23 +125,9 @@ export async function requestEvolutionQr(creds: WhatsAppCredentials, attempts = 
     try {
       result = await evolutionRequest<EvolutionQrResponse>(creds, `/instance/connect/${encodeURIComponent(creds.instanceName)}`)
     } catch (err) {
-      if (err instanceof EvolutionError && [400, 404].includes(err.status)) {
-        try {
-          result = await evolutionRequest<EvolutionQrResponse>(creds, '/instance/create', {
-            instanceName: creds.instanceName,
-            qrcode: true,
-            integration: 'WHATSAPP-BAILEYS',
-          })
-        } catch (createErr) {
-          if (createErr instanceof EvolutionError && [403, 409].includes(createErr.status)) {
-            result = await evolutionRequest<EvolutionQrResponse>(creds, `/instance/connect/${encodeURIComponent(creds.instanceName)}`)
-          } else {
-            throw createErr
-          }
-        }
-      } else {
-        throw err
-      }
+      if (!(err instanceof EvolutionError) || ![400, 404].includes(err.status) || attempt === attempts - 1) throw err
+      await new Promise(resolve => setTimeout(resolve, 800))
+      continue
     }
     if (result.error === true) {
       if (attempt === attempts - 1) throw new Error('WhatsApp bağlantısı henüz hazır değil. Birkaç saniye sonra yeniden deneyin.')
@@ -154,9 +140,6 @@ export async function requestEvolutionQr(creds: WhatsAppCredentials, attempts = 
         normalizeEvolutionQr(rAny?.data?.base64) ||
         normalizeEvolutionQr(rAny?.data?.qrcode?.base64)
       if (qrcode || connectionState === 'open') return { qrcode, connectionState }
-      if (attempt === 0 && connectionState === 'close') {
-        await evolutionRequest(creds, `/instance/logout/${encodeURIComponent(creds.instanceName)}`, undefined, 'DELETE').catch(() => {})
-      }
     }
     if (attempt < attempts - 1) await new Promise(resolve => setTimeout(resolve, 800))
   }

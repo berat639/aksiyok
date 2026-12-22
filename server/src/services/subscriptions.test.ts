@@ -50,7 +50,7 @@ describe('SaaS plan catalog & normalization', () => {
     expect(demo.dailyAiCallLimit).toBe(30)
     expect(demo.allowedTabs).toEqual(['calendar', 'patients', 'knowledge', 'integrations'])
     expect(demo.features.webAssistant).toBe(true)
-    expect(demo.features.whatsapp).toBe(false)
+    expect(demo.features.whatsapp).toBe(true)
     expect(demo.features.inboundCalls).toBe(false)
     expect(demo.features.outboundCalls).toBe(false)
     expect(demo.features.staffModule).toBe(false)

@@ -223,7 +223,7 @@ export function BusinessPackageCard() {
                 Paket ve Abonelik
                 <span className={s.titleTip}>
                   <InfoTooltip title="Paket ve Abonelik Bilgileri" glyph="?">
-                    Demo pakette 7 gün boyunca Web Asistanı ve en fazla 2 Yönetici hesabı aktiftir. Pro pakette (7.000 ₺ + KDV / ay) 10 kullanıcı, Personel, Finans, Stok, WhatsApp Business ve Sesli Santral asistanları açılır.
+                    Demo pakette 7 gün boyunca WhatsApp Asistanı, Web Asistanı ve en fazla 2 Yönetici hesabı aktiftir. Pro pakette (7.000 ₺ + KDV / ay) 10 kullanıcı, Personel, Finans, Stok ve Sesli Santral asistanları açılır.
                   </InfoTooltip>
                 </span>
               </h3>

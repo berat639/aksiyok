@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import InfoTooltip from './ui/InfoTooltip'
+import styles from './knowledge/KnowledgeTab.module.css'
 import { checkBrowserAudioSupport, runMicrophoneTest, type BrowserAudioSupport } from '../../../lib/browser-audio-support'
 import { normalizeTrPhone } from '../../../lib/phone-mask'
 
@@ -1282,6 +1283,7 @@ function DurationAndSilenceGrid({
 
 export interface VoiceAiSettingsProps {
   onToast: (message: string, type?: 'success' | 'error') => void
+  whatsappLockNotice?: string
   activeDirection?: AssistantChannelKey
   onDirectionChange?: (dir: AssistantChannelKey) => void
 }
@@ -1289,6 +1291,7 @@ export interface VoiceAiSettingsProps {
 export default function VoiceAiSettings({
   onToast,
   activeDirection,
+  whatsappLockNotice,
   onDirectionChange,
 }: VoiceAiSettingsProps) {
   const [tab, setTab] = useState<AssistantChannelKey>(activeDirection ?? 'inbound')
@@ -1381,6 +1384,7 @@ export default function VoiceAiSettings({
     target: AssistantChannelsPayload,
     toastMessage = 'Kanal asistanları ayarları kaydedildi',
   ) => {
+    if (tab === 'whatsapp' && whatsappLockNotice) return
     const clientErrors = validateBeforeSave(target)
     if (Object.keys(clientErrors).length > 0) {
       setFieldErrors(clientErrors)
@@ -1416,7 +1420,7 @@ export default function VoiceAiSettings({
           channel: tab,
           inbound: normalizedTarget.inbound,
           outbound: outboundWithoutLine,
-          whatsapp: normalizedTarget.whatsapp,
+          ...(tab === 'whatsapp' ? { whatsapp: normalizedTarget.whatsapp } : {}),
           web: normalizedTarget.web,
         }),
       })
@@ -1597,6 +1601,8 @@ export default function VoiceAiSettings({
             })}
           </div>
 
+          {tab === 'whatsapp' && whatsappLockNotice && <p className={styles.flowNotice} role="status">{whatsappLockNotice}</p>}
+          <fieldset className={styles.channelFields} disabled={tab === 'whatsapp' && Boolean(whatsappLockNotice)}>
           {/* Alt Bölüm Sekmeleri */}
           <div
             role="tablist"
@@ -1992,6 +1998,7 @@ export default function VoiceAiSettings({
               <span style={{ color: '#ffffff' }}>{saving ? 'Kaydediliyor…' : 'Değişiklikleri Kaydet'}</span>
             </button>
           </div>
+          </fieldset>
         </>
       )}
     </div>

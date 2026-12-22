@@ -19,7 +19,6 @@ import {
   recordIncomingMessage,
   refreshWhatsAppConnection,
   saveN8nWhatsAppConfig,
-  saveWhatsAppConfig,
   syncEvolutionContacts,
   updateWhatsAppPreferences,
   upsertEvolutionContacts,
@@ -334,14 +333,22 @@ function verifyIncomingN8nAuth(request: Request, rawBody: string, secret: string
   )
 }
 
+function acceptsEvolutionWebhook(clinic: Clinic, body: unknown, request: Request): boolean {
+  const instance = (body as { instance?: unknown } | null)?.instance
+  const secret = request.headers.get('x-voiceai-webhook-secret') || request.headers.get('x-webhook-secret')
+  return clinic.whatsappProvider !== 'n8n_meta' && Boolean(clinic.evolutionInstanceName && instance === clinic.evolutionInstanceName
+    && clinic.evolutionWebhookSecret && verifyWebhookSecret(secret, openSecret(clinic.evolutionWebhookSecret)))
+}
+
 async function handleEvolutionWebhookPayload(clinic: Clinic, payload: any) {
   const event = String(payload?.event).replace(/[.-]/g, '_').toUpperCase()
   if (event === 'CONNECTION_UPDATE') {
     const state = ['open', 'close', 'connecting'].includes(payload.data?.state) ? payload.data.state : 'unknown'
-    await db.update(clinics).set({ evolutionConnectionState: state }).where(eq(clinics.id, clinic.id))
     if (state === 'open') {
-      await refreshWhatsAppConnection(clinic.id).catch(() => { })
-      void syncEvolutionContacts(clinic.id).catch(() => { })
+      const status = await refreshWhatsAppConnection(clinic.id)
+      if (status.connected) void syncEvolutionContacts(clinic.id).catch(() => { })
+    } else {
+      await db.update(clinics).set({ evolutionConnectionState: state, whatsappNumberVerifiedAt: null }).where(eq(clinics.id, clinic.id))
     }
   } else if (event === 'CONTACTS_SET' || event === 'CONTACTS_UPSERT' || event === 'CONTACTS_UPDATE') {
     const excludedPhone = clinic.whatsappLinkedPhone || clinic.whatsappExpectedPhone || null
@@ -516,44 +523,26 @@ const admin = new Elysia({ prefix: '/api/admin/whatsapp' })
     )).orderBy(clinics.name)
     return rows.map(publicWhatsAppConfig)
   })
-  .put('/:clinicId', async ({ params, body }) => {
-    assertCurrentClinic(params.clinicId)
-    return saveWhatsAppConfig(params.clinicId, body)
-  }, {
-    params: clinicParams,
-    body: t.Object({
-      baseUrl: t.Optional(t.String({ maxLength: 500 })),
-      instanceName: t.Optional(t.String({ maxLength: 80 })),
-      apiKey: t.Optional(t.String({ maxLength: 512 })),
-      expectedPhone: t.Optional(t.String({ maxLength: 40 })),
-      enabled: t.Optional(t.Boolean()),
-      aiEnabled: t.Optional(t.Boolean()),
-    }),
-  })
   .get('/:clinicId/status', async ({ params }) => {
     assertCurrentClinic(params.clinicId)
     const config = await refreshWhatsAppConnection(params.clinicId)
     return config
   }, { params: clinicParams })
-  .post('/:clinicId/connect', async ({ params, body }) => {
+  .post('/:clinicId/connect', async ({ params }) => {
     assertCurrentClinic(params.clinicId)
-    const clinic = await prepareWhatsAppQr(params.clinicId, body ?? undefined)
+    const clinic = await prepareWhatsAppQr(params.clinicId)
     const creds = credentialsFor(clinic)
     const qr = await requestEvolutionQr(creds)
     if (qr.connectionState === 'open') {
       const current = await refreshWhatsAppConnection(clinic.id)
       return { qrcode: null, connectionState: current.connectionState, clinic: current }
     }
-    const [updated] = await db.update(clinics).set({ evolutionConnectionState: qr.connectionState }).where(eq(clinics.id, clinic.id)).returning()
-    return { ...qr, clinic: publicWhatsAppConfig(updated || clinic) }
+    const [updated] = await db.update(clinics).set({ evolutionConnectionState: qr.connectionState })
+      .where(and(eq(clinics.id, clinic.id), eq(clinics.whatsappSetupStatus, 'qr_pending'))).returning()
+    const current = publicWhatsAppConfig(updated || await getWhatsAppClinic(clinic.id))
+    return { qrcode: current.connected ? null : qr.qrcode, connectionState: current.connectionState, clinic: current }
   }, {
     params: clinicParams,
-    body: t.Optional(t.Object({
-      expectedPhone: t.Optional(t.String({ maxLength: 40 })),
-      baseUrl: t.Optional(t.String({ maxLength: 500 })),
-      apiKey: t.Optional(t.String({ maxLength: 512 })),
-      instanceName: t.Optional(t.String({ maxLength: 80 })),
-    })),
   })
   .patch('/:clinicId/preferences', async ({ params, body }) => {
     assertCurrentClinic(params.clinicId)
@@ -645,22 +634,16 @@ export const whatsappPlugin = new Elysia()
   .get('/api/whatsapp/n8n/:clinicId/inbound', ({ params, request }) => verifyMetaHubChallenge(request, params.clinicId))
   .post('/api/whatsapp/evolution/:clinicId', async ({ params, body, request, set }) => {
     const clinic = await getWhatsAppClinic(params.clinicId)
-    const incomingSecret = request.headers.get('x-voiceai-webhook-secret') || request.headers.get('x-webhook-secret')
-    if (!clinic.evolutionWebhookSecret || !verifyWebhookSecret(incomingSecret, openSecret(clinic.evolutionWebhookSecret))) {
+    if (!acceptsEvolutionWebhook(clinic, body, request)) {
       set.status = 401; return { error: 'Yetkisiz webhook.' }
     }
-    const payload = body as any
-    if (payload?.instance && clinic.evolutionInstanceName && payload.instance !== clinic.evolutionInstanceName) {
-      set.status = 403; return { error: 'Bağlantı eşleşmiyor.' }
-    }
-    await handleEvolutionWebhookPayload(clinic, payload)
+    await handleEvolutionWebhookPayload(clinic, body)
     // Acknowledge only after the inbox has committed. The worker recovers independently of Redis.
     return { status: 'ok' }
   }, { params: clinicParams })
   .post('/api/whatsapp/webhook/:clinicId', async ({ params, body, request, set }) => {
     const clinic = await getWhatsAppClinic(params.clinicId)
-    const incomingSecret = request.headers.get('x-voiceai-webhook-secret') || request.headers.get('x-webhook-secret')
-    if (clinic.evolutionWebhookSecret && incomingSecret && !verifyWebhookSecret(incomingSecret, openSecret(clinic.evolutionWebhookSecret))) {
+    if (!acceptsEvolutionWebhook(clinic, body, request)) {
       set.status = 401; return { error: 'Yetkisiz webhook.' }
     }
     await handleEvolutionWebhookPayload(clinic, body as any)
@@ -678,8 +661,7 @@ export const whatsappPlugin = new Elysia()
       set.status = 404
       return { error: 'İlgili işletme bağlantısı bulunamadı.' }
     }
-    const incomingSecret = request.headers.get('x-voiceai-webhook-secret') || request.headers.get('x-webhook-secret')
-    if (clinic.evolutionWebhookSecret && incomingSecret && !verifyWebhookSecret(incomingSecret, openSecret(clinic.evolutionWebhookSecret))) {
+    if (!acceptsEvolutionWebhook(clinic, body, request)) {
       set.status = 401
       return { error: 'Yetkisiz webhook.' }
     }

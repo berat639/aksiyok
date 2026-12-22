@@ -378,13 +378,13 @@ export default function SubscriptionCheckoutModal({
                         : '🚀 Tüm Asistan ve Modülleri Aktifleştirin'}
                     </span>
                     <InfoTooltip title="Demo vs Pro Kapsamı">
-                      7 günlük Demo pakette 2 Yönetici hesabı, Takvim, Veri Tabloları, Bilgi Tabanı ve Web Asistanı açıktır. Personel yönetimi, Ödemeler & Finans, Stok & Bakım, WhatsApp Business ve Sesli Santral Asistanları Pro pakette yer alır.
+                      7 günlük Demo pakette 2 Yönetici hesabı, Takvim, Veri Tabloları, Bilgi Tabanı, WhatsApp ve Web Asistanı açıktır. Personel yönetimi, Ödemeler & Finans, Stok & Bakım ve Sesli Santral Asistanları Pro pakette yer alır.
                     </InfoTooltip>
                   </div>
                   <div style={{ fontSize: '0.79rem', color: 'var(--foreground-2)', lineHeight: 1.5 }}>
                     Pro pakete geçerek <strong>10 kullanıcıya kadar personel</strong>,{' '}
                     <strong>Ödemeler & Finans</strong>, <strong>Stok & Bakım</strong>,{' '}
-                    <strong>WhatsApp Business</strong> ve <strong>Gelen/Giden Sesli Arama Asistanı</strong>{' '}
+                    ve <strong>Gelen/Giden Sesli Arama Asistanı</strong>{' '}
                     özelliklerini hemen açabilirsiniz.
                   </div>
                 </div>
