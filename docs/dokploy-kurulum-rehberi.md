@@ -136,6 +136,9 @@ dig +short AAAA klinik.example.com
 
 ### Aksatmaz: Cloudflare ile tekil işletme adresleri
 
+Son güncellemenin ajanlar için mimari özeti ve test durumu:
+[İşletme adresleri devir notu](./isletme-adresi-ajan-devri.md).
+
 Bu bölüm yalnızca [`axamaz.compose.yml`](../deploy/dokploy/axamaz.compose.yml) dağıtımı içindir.
 Ana sitedeki `/` pazarlama hizmetinde kalır; `/isletme/<ad>` ve `/isletme/<ad>/login`
 yolları panel hizmetine yönlendirilir. İşletmenin kendi alan adındaki `/` ve `/login` istekleri panel hizmetine,
