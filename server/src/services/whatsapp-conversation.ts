@@ -118,8 +118,13 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
           const allowLocationSharing = (await getSetting('ai.whatsapp.allow_location_sharing', clinic.id)) !== 'false'
           let locationUrl: string | null = null
           if (allowLocationSharing && detectLocationRequest(message.text)) {
-            const { getBusinessProfile } = await import('./business-profile')
-            if (!await getBusinessProfile(clinic.id)) locationUrl = await getSetting('whatsapp.location_url', clinic.id)
+            const [{ getBusinessProfile }, { hasWhatsAppLocationAction }] = await Promise.all([
+              import('./business-profile'),
+              import('./voice-whatsapp'),
+            ])
+            if (!(await hasWhatsAppLocationAction(clinic.id)) && !(await getBusinessProfile(clinic.id))) {
+              locationUrl = await getSetting('whatsapp.location_url', clinic.id)
+            }
           }
           if (locationUrl) {
             const locationMessage = await getSetting('whatsapp.location_message', clinic.id)
@@ -184,7 +189,7 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
 Kanal: WhatsApp. İşletme: ${clinic.name}. Tarih/saat: ${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}.
 Doğrulanmış telefon: ${conversation.patientPhone || 'bilinmiyor'}.${prompt.includes(BUSINESS_PROFILE_MARKER) ? `\n${BUSINESS_PROFILE_FLOW_RULE}` : ''}`,
             tools: [...tools, ...extraWaTools],
-            executeTool: (name, args) => executeWhatsAppTool(name, args, { clinicId: clinic.id, conversationId, messageId: message.id, phone: conversation.patientPhone, flowEngine: waEngine }),
+            executeTool: (name, args) => executeWhatsAppTool(name, args, { clinicId: clinic.id, conversationId, messageId: message.id, phone: conversation.patientPhone, remoteJid: conversation.remoteJid, flowEngine: waEngine }),
           })
         }
         await updateMessage(message.id, { status: 'reply_ready', replyText })

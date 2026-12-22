@@ -13,6 +13,7 @@ export interface WhatsAppToolContext {
   conversationId: string
   messageId: string
   phone: string | null
+  remoteJid?: string | null
   flowEngine?: import('./flow-engine').FlowEngine | null
 }
 export const WHATSAPP_TOOL_NAMES = new Set([
@@ -28,6 +29,7 @@ export const WHATSAPP_TOOL_NAMES = new Set([
   'randevuDurumBildir',
   'hastaNotKaydet',
   'musteriNotKaydet',
+  'whatsappKonumGonder',
   'insanaAktar',
   'konuDisiSohbetDuraklat',
 ])
@@ -177,7 +179,7 @@ export async function executeWhatsAppTool(name: string, args: Record<string, unk
         .where(and(eq(dentalAppointments.clinicId, context.clinicId), gte(dentalAppointments.startTime, start), lt(dentalAppointments.startTime, end), sql`${dentalAppointments.status} <> 'cancelled'`)).limit(300)
       return { dolu_araliklar: slots, message: 'Yalnızca kayıtlı dolu aralıklar gösterilir; kesin saat için işletme onayı gerekir.' }
     }
-    if (name !== 'insanaAktar' && name !== 'konuDisiSohbetDuraklat') {
+    if (name !== 'insanaAktar' && name !== 'konuDisiSohbetDuraklat' && name !== 'whatsappKonumGonder') {
       if (!context.phone) throw new Error('Gönderici numarası doğrulanamadı. Kişisel işlemler için insanaAktar aracını kullanın.')
       if (args.telefon && normalizePhone(String(args.telefon)) !== normalizePhone(context.phone)) throw new Error('Yalnızca bu WhatsApp numarasına ait kişi işlemlerini yapabilirsiniz.')
     }
@@ -294,6 +296,13 @@ export async function executeWhatsAppTool(name: string, args: Record<string, unk
         const [patient] = await tx.select({ id: patients.id }).from(patients).where(and(eq(patients.clinicId, context.clinicId), patientPhoneMatches(context.phone!))).limit(1)
         await tx.insert(patientNotes).values({ clinicId: context.clinicId, patientId: patient?.id ?? null, phone: context.phone, content: note, source: 'whatsapp' })
         result = { success: true, message: 'Notunuz işletmeye iletildi.' }
+      } else if (name === 'whatsappKonumGonder') {
+        const { executeWhatsAppLocationSend } = await import('./voice-whatsapp')
+        result = await executeWhatsAppLocationSend(args, {
+          clinicId: context.clinicId,
+          phone: context.phone,
+          remoteJid: context.remoteJid,
+        })
       } else if (name === 'konuDisiSohbetDuraklat') {
         await tx.update(whatsappConversations).set({ aiPaused: true, updatedAt: new Date() }).where(and(eq(whatsappConversations.id, context.conversationId), eq(whatsappConversations.clinicId, context.clinicId)))
         const { releaseWhatsAppFlowEngine } = await import('./flow-engine')

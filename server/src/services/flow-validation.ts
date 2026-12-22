@@ -17,6 +17,7 @@ export const EXECUTABLE_ACTIONS = new Set([
   'end_call',
   'send_wa_message',
   'send_wa_location',
+  'send_whatsapp_location',
   'send_web_location',
   'save_record',
   'webhook',
@@ -134,6 +135,7 @@ export function validateConversationFlow(nodes: FlowNode[], edges: FlowEdge[]): 
         node.type === 'ACTION' &&
         Boolean(
           node.data.action === 'send_web_location' ||
+            node.data.action === 'send_whatsapp_location' ||
             node.data.triggerKeywords ||
             (node.data.eventTrigger && FLOW_EVENT_TRIGGERS.has(node.data.eventTrigger)),
         )

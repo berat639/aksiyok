@@ -89,6 +89,7 @@ const ACTION_LABELS: Record<string, string> = {
   transfer_call: '📞 Aramayı Yetkiliye Aktar',
   transfer: '📞 Canlı Desteğe Aktar',
   send_web_location: '📍 Konum bilgisi gönder',
+  send_whatsapp_location: '📍 Konum bilgisi gönder',
   send_wa_location: '📍 WhatsApp’tan Konum Gönder',
   send_wa_message: '📱 WhatsApp Mesajı Gönder',
   save_record: '💾 Veritabanına Kaydet',
@@ -549,11 +550,12 @@ Görev:
   let startedFromStartNode = false
   let addressInfoOnly = false
   const hasWebLocationNode = direction === 'web' && nodes.some(n => n.type === 'ACTION' && n.data?.action === 'send_web_location')
-  if (direction === 'web' && userMessage && !req.manualBranch && !req.skipReply) {
+  const hasWhatsAppLocationNode = direction === 'whatsapp' && nodes.some(n => n.type === 'ACTION' && n.data?.action === 'send_whatsapp_location')
+  if ((direction === 'web' || direction === 'whatsapp') && userMessage && !req.manualBranch && !req.skipReply) {
     const activeStart = currId ? nodeMap.get(currId) : undefined
     const isStartOrIdle = !activeStart || activeStart.type === 'START'
     const isPureLocationInquiry =
-      /(neredesiniz|nerde(siniz)?|adres(iniz)?|yol\s*tarif|konum(unuz)?|nas[ıi]l\s*gel)/i.test(userMessage) &&
+      /(neredesiniz|nerde(siniz)?|adres(iniz)?|yol\s*tarif|konum(unuz)?|nas[ıi]l\s*gel|harita)/i.test(userMessage) &&
       !/randevu/i.test(userMessage)
     if (isStartOrIdle && isPureLocationInquiry) {
       addressInfoOnly = true
@@ -562,7 +564,9 @@ Görev:
         role: 'system',
         text: hasWebLocationNode
           ? '📍 Adres/konum sorusu algılandı: Kayıtlı adres tarifi doğrudan paylaşılır; müşteri WhatsApp gönderimi isterse telefon ve onay alınır (randevu akışı başlatılmaz).'
-          : '📍 Adres/konum sorusu algılandı: Kayıtlı adres tarifi doğrudan paylaşılır (randevu akışı başlatılmaz).',
+          : hasWhatsAppLocationNode
+            ? '📍 Adres/konum sorusu algılandı: Kayıtlı konum pimi ve adres tarifi WhatsApp sohbetine doğrudan gönderilir (randevu akışı başlatılmaz).'
+            : '📍 Adres/konum sorusu algılandı: Kayıtlı adres tarifi doğrudan paylaşılır (randevu akışı başlatılmaz).',
       })
     }
   }
@@ -773,7 +777,7 @@ Görev:
     if (act === 'save_patient_note' || act === 'notBirak') {
       return 'Notunuz kaydedildi ve yetkililere iletildi.'
     }
-    if (act === 'send_wa_location' || act === 'send_web_location') {
+    if (act === 'send_wa_location' || act === 'send_web_location' || act === 'send_whatsapp_location') {
       return 'İşletme konumumuz WhatsApp üzerinden telefonunuza gönderildi.'
     }
     if (act === 'send_wa_message' || act === 'send_sms') {
@@ -794,7 +798,9 @@ Görev:
   if (addressInfoOnly) {
     stepInstruction = hasWebLocationNode
       ? 'Müşteri işletmenin adresini, konumunu veya yol tarifini sordu. Kayıtlı Tam Adres Tarifi veya adresi doğrudan söyle ve bekle. Randevu için ad, telefon veya tarih isteme. Eğer müşteri konumu WhatsApp üzerinden göndermeni açıkça istediyse alıcı telefon numarasını, birden fazla şube varsa şube seçimini ve gönderim onayını sor.'
-      : 'Müşteri yalnızca işletmenin adresini, konumunu veya yol tarifini sordu. Kayıtlı Tam Adres Tarifi veya adresi doğrudan söyle ve bekle. Randevu akışını başlatma; ad, telefon veya tarih isteme.'
+      : hasWhatsAppLocationNode
+        ? 'Müşteri WhatsApp sohbetinde işletmenin adresini, konumunu veya haritasını sordu. Birden fazla şube varsa hangi şubeyi istediğini sor; tek şube varsa kayıtlı konum pimini gönderdiğini belirterek Tam Adres Tarifi ve harita bilgisini paylaş, bekle. Randevu akışını başlatma.'
+        : 'Müşteri yalnızca işletmenin adresini, konumunu veya yol tarifini sordu. Kayıtlı Tam Adres Tarifi veya adresi doğrudan söyle ve bekle. Randevu akışını başlatma; ad, telefon veya tarih isteme.'
   } else if (stoppedNode?.type === 'START') {
     stepInstruction = `Yalnızca şu karşılama mesajını söyle: "${greetingText}". Karşılamayı söyledikten sonra DUR ve müşterinin konuşmasını bekle; başka soru sorma.`
   } else if (followupPrompt) {

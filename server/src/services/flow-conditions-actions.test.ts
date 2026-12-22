@@ -721,4 +721,34 @@ describe('Diagram Conditions & Actions — Full End-to-End Verification', () => 
     expect(compiled).toContain('randevu akışını başlatma')
     expect(compiled).not.toContain('RANDEVU OLUŞTUR')
   })
+
+  test('send_whatsapp_location WhatsApp akışında bağlantısız bağımsız işlem olarak geçerlidir ve derlenir', () => {
+    const nodes: FlowNode[] = [
+      { id: 'start', type: 'START', position: { x: 0, y: 0 }, data: { label: 'Karşılama' } },
+      { id: 'f1', type: 'FIELD', position: { x: 0, y: 120 }, data: { label: 'Ad Soyad', fieldName: 'musteri_adi', required: true } },
+      { id: 'end', type: 'END', position: { x: 0, y: 240 }, data: { label: 'Bitiş' } },
+      { id: 'wa_loc', type: 'ACTION', position: { x: 280, y: 0 }, data: { label: 'Konum bilgisi gönder', action: 'send_whatsapp_location' } },
+    ]
+    const edges: FlowEdge[] = [
+      { id: 'e1', source: 'start', target: 'f1' },
+      { id: 'e2', source: 'f1', target: 'end' },
+    ]
+
+    const issues = validateConversationFlow(nodes, edges)
+    expect(issues).toEqual([])
+
+    const compiled = flowToPromptText({
+      id: 'wa-loc-flow',
+      name: 'WhatsApp Akışı',
+      nodes,
+      edges,
+      isActive: true,
+      createdAt: '',
+      updatedAt: '',
+    })
+    expect(compiled).toContain('BAĞIMSIZ İŞLEM — WHATSAPP KONUM BİLGİSİ GÖNDER')
+    expect(compiled).toContain('whatsappKonumGonder')
+    expect(compiled).toContain('randevu akışını başlatma')
+    expect(compiled).not.toContain('RANDEVU OLUŞTUR')
+  })
 })

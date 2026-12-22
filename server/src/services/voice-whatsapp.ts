@@ -19,13 +19,28 @@ export async function hasWebLocationAction(clinicId?: string): Promise<boolean> 
   )
 }
 
-export async function sendLocationToCaller(
-  phone: string,
-  options?: { branch?: string; clinicId?: string },
-): Promise<{ branchName?: string }> {
-  const destination = normalizePhone(phone)
-  const tenantClinicId = options?.clinicId || requireClinicId()
+export async function hasWhatsAppLocationAction(clinicId?: string): Promise<boolean> {
+  const flow = await getActiveFlow('whatsapp', clinicId).catch(() => null)
+  return Boolean(
+    flow?.nodes?.some(n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'send_whatsapp_location'),
+  )
+}
 
+interface ResolvedLocationPayload {
+  clinic: typeof clinics.$inferSelect | undefined
+  title: string
+  address: string
+  directions: string
+  latRaw: string
+  lngRaw: string
+  locationMessage: string
+  locationUrl: string
+}
+
+async function resolveClinicLocationPayload(
+  tenantClinicId: string,
+  branch?: string,
+): Promise<ResolvedLocationPayload> {
   const [
     profile,
     standaloneDirections,
@@ -77,7 +92,7 @@ export async function sendLocationToCaller(
       })),
     ]
     let selected = branches[0]
-    const rawBranch = (options?.branch || '').trim()
+    const rawBranch = (branch || '').trim()
     if (branches.length > 1) {
       if (!rawBranch) {
         throw new Error(
@@ -124,30 +139,122 @@ export async function sendLocationToCaller(
   }
 
   if (!locationUrl && !address && !profileDirections) throw new Error('İşletme konumu tanımlı değil.')
-  if (!clinic?.isActive || !clinic.whatsappEnabled || !isEvolutionConnected(clinic)) {
+
+  return {
+    clinic,
+    title,
+    address,
+    directions: profileDirections,
+    latRaw,
+    lngRaw,
+    locationMessage,
+    locationUrl,
+  }
+}
+
+export async function sendLocationToCaller(
+  phone: string,
+  options?: { branch?: string; clinicId?: string },
+): Promise<{ branchName?: string }> {
+  const destination = normalizePhone(phone)
+  const tenantClinicId = options?.clinicId || requireClinicId()
+  const resolved = await resolveClinicLocationPayload(tenantClinicId, options?.branch)
+
+  if (!resolved.clinic?.isActive || !resolved.clinic.whatsappEnabled || !isEvolutionConnected(resolved.clinic)) {
     throw new Error('Aktif WhatsApp bağlantısı bulunamadı.')
   }
 
-  const creds = credentialsFor(clinic)
-  const latNum = Number(latRaw)
-  const lngNum = Number(lngRaw)
-  if (Number.isFinite(latNum) && Number.isFinite(lngNum) && latRaw && lngRaw) {
+  const creds = credentialsFor(resolved.clinic)
+  const latNum = Number(resolved.latRaw)
+  const lngNum = Number(resolved.lngRaw)
+  if (Number.isFinite(latNum) && Number.isFinite(lngNum) && resolved.latRaw && resolved.lngRaw) {
     await evolutionRequest(creds, `/message/sendLocation/${encodeURIComponent(creds.instanceName)}`, {
       number: destination.replace(/^\+/, ''),
-      name: title,
-      address: address || title,
+      name: resolved.title,
+      address: resolved.address || resolved.title,
       latitude: latNum,
       longitude: lngNum,
     }).catch(() => null)
   }
 
-  const parts = [locationMessage]
-  if (title) parts.push(`📍 ${title}`)
-  if (address) parts.push(`📌 Açık Adres: ${address}`)
-  if (profileDirections) parts.push(`🧭 Adres Tarifi: ${profileDirections}`)
-  if (locationUrl) parts.push(`🗺️ Harita: ${locationUrl}`)
+  const parts = [resolved.locationMessage]
+  if (resolved.title) parts.push(`📍 ${resolved.title}`)
+  if (resolved.address) parts.push(`📌 Açık Adres: ${resolved.address}`)
+  if (resolved.directions) parts.push(`🧭 Adres Tarifi: ${resolved.directions}`)
+  if (resolved.locationUrl) parts.push(`🗺️ Harita: ${resolved.locationUrl}`)
   await sendWhatsAppText(destination, creds, parts.join('\n'))
-  return { branchName: title }
+  return { branchName: resolved.title }
+}
+
+export async function executeWhatsAppLocationSend(
+  args: Record<string, unknown>,
+  context: { clinicId: string; phone: string | null; remoteJid?: string | null },
+): Promise<{
+  success: boolean
+  pin_gonderildi?: boolean
+  sube?: string
+  adres?: string
+  adres_tarifi?: string
+  harita_linki?: string
+  message: string
+}> {
+  const enabled = await hasWhatsAppLocationAction(context.clinicId)
+  if (!enabled) {
+    return {
+      success: false,
+      message: 'Bu WhatsApp akışında konum gönderme işlemi aktif değil. Müşteriye kayıtlı adresi ve adres tarifini metin olarak paylaşın.',
+    }
+  }
+  const branch = typeof args.sube === 'string' && args.sube.trim() ? args.sube.trim() : undefined
+  try {
+    const resolved = await resolveClinicLocationPayload(context.clinicId, branch)
+    const rawTarget = (context.remoteJid || context.phone || '').trim()
+    const targetNumber = rawTarget.includes('@')
+      ? rawTarget.split('@')[0]!.replace(/\D/g, '')
+      : rawTarget ? normalizePhone(rawTarget).replace(/^\+/, '') : ''
+
+    let pinSent = false
+    const latNum = Number(resolved.latRaw)
+    const lngNum = Number(resolved.lngRaw)
+    if (
+      targetNumber &&
+      resolved.clinic?.isActive &&
+      resolved.clinic.whatsappEnabled &&
+      resolved.clinic.whatsappProvider !== 'n8n_meta' &&
+      isEvolutionConnected(resolved.clinic) &&
+      Number.isFinite(latNum) &&
+      Number.isFinite(lngNum) &&
+      resolved.latRaw &&
+      resolved.lngRaw
+    ) {
+      const creds = credentialsFor(resolved.clinic)
+      const pinRes = await evolutionRequest(creds, `/message/sendLocation/${encodeURIComponent(creds.instanceName)}`, {
+        number: targetNumber,
+        name: resolved.title,
+        address: resolved.address || resolved.title,
+        latitude: latNum,
+        longitude: lngNum,
+      }).catch(() => null)
+      pinSent = Boolean(pinRes)
+    }
+
+    return {
+      success: true,
+      pin_gonderildi: pinSent,
+      sube: resolved.title,
+      adres: resolved.address || undefined,
+      adres_tarifi: resolved.directions || undefined,
+      harita_linki: resolved.locationUrl || undefined,
+      message: pinSent
+        ? `${resolved.title} konum pimi WhatsApp sohbetine gönderildi.${resolved.directions ? ` Adres tarifi: ${resolved.directions}` : ''}`
+        : `${resolved.title} konum bilgileri hazırlandı.${resolved.address ? ` Adres: ${resolved.address}.` : ''}${resolved.directions ? ` Adres tarifi: ${resolved.directions}.` : ''}${resolved.locationUrl ? ` Harita: ${resolved.locationUrl}` : ''}`,
+    }
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : 'Konum bilgisi gönderilemedi.',
+    }
+  }
 }
 
 export async function executeWebLocationSend(

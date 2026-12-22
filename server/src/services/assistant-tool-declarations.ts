@@ -16,6 +16,9 @@ export async function buildToolDeclarations(direction: string = 'inbound'): Prom
   const hasWebLocationAction = Boolean(
     direction === 'web' && flow?.nodes?.some(n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'send_web_location'),
   )
+  const hasWhatsAppLocationAction = Boolean(
+    direction === 'whatsapp' && flow?.nodes?.some(n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'send_whatsapp_location'),
+  )
   let fieldProps: Record<string, unknown> = {}
   let fieldRequired: string[] = []
 
@@ -235,13 +238,29 @@ export async function buildToolDeclarations(direction: string = 'inbound'): Prom
             },
           ]
         : []
-      : [
-          {
-            name: 'whatsappKonumGonder',
-            description: 'Telefon görüşmesindeki kişi konumu, adresi veya yol tarifini WhatsApp üzerinden istediğinde çağır. Konumu arayan telefon numarasına gönderir. Başarılı araç sonucundan önce gönderildiğini söyleme.',
-            parameters: { type: Type.OBJECT, properties: {} },
-          },
-        ]),
+      : direction === 'whatsapp'
+        ? hasWhatsAppLocationAction
+          ? [
+              {
+                name: 'whatsappKonumGonder',
+                description:
+                  'Müşteri WhatsApp sohbetinde işletmenin konumunu, haritasını veya yol tarifini istediğinde kayıtlı konum pimini mevcut sohbete göndermek için çağır. Birden fazla şube varsa müşterinin seçtiği şubeyi belirt. Başarılı araç sonucundan önce konumun gönderildiğini söyleme.',
+                parameters: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sube: { type: Type.STRING, description: 'Birden fazla şube varsa müşterinin seçtiği şube adı (tek şube varsa boş bırakılabilir)' },
+                  },
+                },
+              },
+            ]
+          : []
+        : [
+            {
+              name: 'whatsappKonumGonder',
+              description: 'Telefon görüşmesindeki kişi konumu, adresi veya yol tarifini WhatsApp üzerinden istediğinde çağır. Konumu arayan telefon numarasına gönderir. Başarılı araç sonucundan önce gönderildiğini söyleme.',
+              parameters: { type: Type.OBJECT, properties: {} },
+            },
+          ]),
     {
       name: 'aramaAktar',
       description: 'Aramayı aktif Flow Builder işlem düğümünde tanımlanan yetkili hedefe aktarır. Hedef numarayı tahmin etme veya örnek numara kullanma.',

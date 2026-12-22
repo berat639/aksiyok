@@ -1052,6 +1052,8 @@ export function flowToPromptText(flow: ConversationFlow): string {
           lines.push(`${prefix}${step}. ARAYANA WHATSAPP KONUMU GÖNDER: Kullanıcı konum, adres veya yol tarifi istediğinde whatsappKonumGonder aracını çağır. Araç başarılı olursa konumun WhatsApp'tan gönderildiğini söyle.`)
         } else if (act === 'send_web_location') {
           lines.push(`${prefix}${step}. WHATSAPP İLE KONUM GÖNDER (BAĞIMSIZ İŞLEM): Müşteri yalnızca adres sorarsa kayıtlı adresi ve adres tarifini doğrudan söyle ve bekle. WhatsApp ile konum gönderimini açıkça isterse alıcı telefon numarasını, birden fazla şube varsa şube seçimini ve gönderim onayını aldıktan sonra whatsappKonumGonder aracını çağır.`)
+        } else if (act === 'send_whatsapp_location') {
+          lines.push(`${prefix}${step}. WHATSAPP KONUM GÖNDER (BAĞIMSIZ İŞLEM): Müşteri konum, harita, adres veya yol tarifi istediğinde birden fazla şube varsa şube seçimini netleştirip whatsappKonumGonder aracını çağırarak kayıtlı konum pimini gönder ve Tam Adres Tarifi bilgisini paylaş.`)
         } else if (act === 'save_patient_note' || act === 'notBirak') {
           lines.push(`${prefix}${step}. MÜŞTERİDEN NOT AL: Karşı tarafın yanıtını / mesajını hastaNotKaydet aracını çağırarak kaydet.`)
         } else if (act === 'end_call') {
@@ -1139,11 +1141,22 @@ export function flowToPromptText(flow: ConversationFlow): string {
     )
   }
 
+  const hasWhatsAppLocationAction = flow.nodes.some(
+    n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'send_whatsapp_location',
+  )
+  if (hasWhatsAppLocationAction) {
+    lines.push(
+      `\n📍 BAĞIMSIZ İŞLEM — WHATSAPP KONUM BİLGİSİ GÖNDER (Görüşmenin herhangi bir anında geçerlidir):
+- Müşteri konum, harita, adres veya yol tarifi istediğinde birden fazla şube varsa önce hangi şubeyi istediğini sor; ardından whatsappKonumGonder aracını çağırarak kayıtlı konum pimini mevcut WhatsApp sohbetine gönder ve Tam Adres Tarifi bilgisini paylaş.
+- Araç başarılı sonucu dönmeden konumun gönderildiğini söyleme. Yalnızca adres veya konum soran kişiye randevu akışını başlatma ve ekstra kişisel bilgi isteme.`,
+    )
+  }
+
   const unvisitedRoots = flow.nodes.filter(
     n =>
       !visited.has(n.id) &&
       !flow.edges.some(e => e.target === n.id) &&
-      !(n.type === 'ACTION' && ((n.data as any).action === 'send_web_location' || (n.data as any).triggerKeywords || (n.data as any).eventTrigger)),
+      !(n.type === 'ACTION' && ((n.data as any).action === 'send_web_location' || (n.data as any).action === 'send_whatsapp_location' || (n.data as any).triggerKeywords || (n.data as any).eventTrigger)),
   )
   for (const root of unvisitedRoots) {
     if (root.type !== 'END') {

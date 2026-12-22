@@ -57,6 +57,7 @@ const LOCAL_ACTION_LABELS: Record<string, string> = {
   transfer_call: 'Arama yetkiliye aktarılır',
   transfer: 'Arama canlı desteğe aktarılır',
   send_web_location: 'Müşteri isterse onayıyla WhatsApp üzerinden konum gönderilir',
+  send_whatsapp_location: 'Müşteri konum istediğinde kayıtlı konum pimi ve adres tarifi WhatsApp sohbetine gönderilir',
   send_wa_location: 'WhatsApp’tan konum gönderilir',
   send_wa_message: 'WhatsApp mesajı gönderilir',
   save_record: 'Kayıt veritabanına eklenir',

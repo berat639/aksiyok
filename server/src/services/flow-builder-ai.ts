@@ -172,6 +172,7 @@ const DIRECTION_ALLOWED_ACTIONS: Record<FlowDirection, Set<string>> = {
   ]),
   whatsapp: new Set([
     'send_wa_message',
+    'send_whatsapp_location',
     'save_appointment_pending',
     'save_patient_note',
     'save_record',
@@ -278,6 +279,7 @@ export const FLOW_BUILDER_JSON_SCHEMA = {
               'switch_prompt',
               'transfer_call',
               'send_wa_location',
+              'send_whatsapp_location',
               'send_web_location',
               'send_wa_message',
               'end_call',
@@ -388,6 +390,7 @@ export function sanitizeTurkishFlowText(raw: unknown): string {
     [/\bsave_record\b/gi, 'veri tablosuna kaydetme'],
     [/\btransfer_call\b/gi, 'yetkiliye aktarma'],
     [/\bsend_wa_location\b/gi, 'konum gönderme'],
+    [/\bsend_whatsapp_location\b/gi, 'WhatsApp konum bilgisi gönderme'],
     [/\bsend_web_location\b/gi, 'konum bilgisi gönderme'],
     [/\bsend_wa_message\b/gi, 'WhatsApp mesajı gönderme'],
     [/\bsend_sms\b/gi, 'kısa mesaj gönderme'],
@@ -550,9 +553,8 @@ function normalizeActionForDirection(
       }
       if (action === 'send_wa_location') {
         return {
-          action: 'send_wa_message',
-          label: sanitizeTurkishFlowText(rawNode.label) || 'Adres ve Konum Bilgisi Gönder',
-          message: sanitizeTurkishFlowText(rawNode.message) || 'İşletmemizin açık adres ve konum bilgisini sizinle paylaşıyorum.',
+          action: 'send_whatsapp_location',
+          label: 'Konum bilgisi gönder',
         }
       }
     }
@@ -1112,7 +1114,7 @@ export function buildFlowBuilderContextPrompt(input: {
     web:
       'KANAL: Web Tarayıcı Sesli Asistan. Santral aktarma (transfer_call) veya WhatsApp sohbet yanıtı (send_wa_message) KULLANILMAZ; kısa ve hızlı bilgi alma, randevu talebi, veri kaydetme veya talep notu bırakma tercih edilir. Müşteriye isteği ve onayıyla WhatsApp üzerinden konum gönderilmesi istenirse bağımsız işlem olarak send_web_location (kenarsız tekil düğüm) eklenebilir; eklenmese bile adres soruları kayıtlı bilgilerle doğrudan yanıtlanır.',
     whatsapp:
-      'KANAL: WhatsApp Mesaj Asistanı. Müşteri yazılı mesaj/link gönderir. Telefon hattına özgü transfer_call, end_call ve send_wa_location YERİNE send_wa_message, save_appointment_pending, save_patient_note, save_record ve END düğümleri kullanılır.',
+      'KANAL: WhatsApp Mesaj Asistanı. Müşteri yazılı mesaj/link gönderir. Telefon hattına özgü transfer_call, end_call ve send_wa_location YERİNE send_wa_message, save_appointment_pending, save_patient_note, save_record ve END düğümleri kullanılır. Müşteri konum istediğinde doğrudan harita pimi gönderilmesi istenirse bağımsız işlem olarak send_whatsapp_location (kenarsız tekil düğüm) eklenebilir; eklenmese bile adres soruları kayıtlı bilgilerle doğrudan yanıtlanır.',
   }
 
   const templateNote =

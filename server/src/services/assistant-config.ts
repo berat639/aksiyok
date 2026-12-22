@@ -182,6 +182,8 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
 
   if (direction === 'web') {
     parts.push('WEB BİLGİ TALEBİ: “Neredesiniz?”, “Nasıl gelirim?” ve “Konumunuz nerede?” gibi soruları kayıtlı adres veya tarifle yanıtla. Kayıtlı tarif yoksa mevcut adresi söyle, adres de yoksa eksik olduğunu belirt. Sadece bilgi sorulduğunda konu dışı uyarısı verme, randevu akışını başlatma ve kişisel bilgi isteme. WhatsApp ile gönderim yalnızca müşteri açıkça göndermeni istediğinde ve gönderim aracı kullanılabiliyorsa yapılabilir.')
+  } else if (isWhatsApp) {
+    parts.push('WHATSAPP BİLGİ TALEBİ: “Neredesiniz?”, “Nasıl gelirim?” ve “Konumunuz nerede?” gibi soruları kayıtlı Tam Adres Tarifi veya adresle doğrudan yanıtla. Sadece bilgi sorulduğunda konu dışı uyarısı verme, randevu akışını başlatma ve kişisel bilgi isteme. Konum gönderim aracı (whatsappKonumGonder) kullanılabiliyorsa konum/harita istendiğinde aracı çağırarak konum pimini gönder.')
   }
 
   if (dynMeta?.hasDynamicTables && dynMeta.tablesSummary) {
@@ -192,7 +194,10 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
 
   try {
     const { businessProfileContext } = await import('./business-profile')
-    const includeMap = !isWhatsApp || (await getSetting('ai.whatsapp.allow_location_sharing')) !== 'false'
+    const hasWaLocFlowAction = Boolean(
+      isWhatsApp && activeFlow?.nodes?.some(n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'send_whatsapp_location'),
+    )
+    const includeMap = !isWhatsApp || hasWaLocFlowAction || (await getSetting('ai.whatsapp.allow_location_sharing')) !== 'false'
     const profileText = await businessProfileContext(undefined, includeMap)
     if (profileText) parts.push(profileText)
   } catch (err) {

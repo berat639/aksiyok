@@ -76,6 +76,9 @@ function buildSimulatorToolDeclarations(
   const hasWebLocationNode =
     direction === 'web' &&
     nodes.some(n => (n.type === 'actionNode' || n.type === 'ACTION') && (n.data as Record<string, unknown>)?.action === 'send_web_location')
+  const hasWhatsAppLocationNode =
+    direction === 'whatsapp' &&
+    nodes.some(n => (n.type === 'actionNode' || n.type === 'ACTION') && (n.data as Record<string, unknown>)?.action === 'send_whatsapp_location')
   return [
     {
       name: 'akisBilgisiGuncelle',
@@ -194,16 +197,32 @@ function buildSimulatorToolDeclarations(
             },
           ]
         : []
-      : [
-          {
-            name: 'whatsappKonumGonder',
-            description: 'Arayan numaraya işletmenin WhatsApp konumunu gönderir.',
-            parameters: {
-              type: Type.OBJECT,
-              properties: {},
+      : direction === 'whatsapp'
+        ? hasWhatsAppLocationNode
+          ? [
+              {
+                name: 'whatsappKonumGonder',
+                description:
+                  'Müşteri WhatsApp sohbetinde konum veya yol tarifi istediğinde kayıtlı konum pimini sohbete göndermek için çağır.',
+                parameters: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sube: { type: Type.STRING, description: 'Birden fazla şube varsa müşterinin seçtiği şube adı' },
+                  },
+                },
+              },
+            ]
+          : []
+        : [
+            {
+              name: 'whatsappKonumGonder',
+              description: 'Arayan numaraya işletmenin WhatsApp konumunu gönderir.',
+              parameters: {
+                type: Type.OBJECT,
+                properties: {},
+              },
             },
-          },
-        ]),
+          ]),
     {
       name: 'musteriSorgula',
       description: 'Telefon numarasına göre hastanın kayıtlı olup olmadığını sorgular.',
@@ -462,6 +481,17 @@ export function useSimulatorVoice(options: SimulatorVoiceOptions) {
             return {
               success: false,
               mesaj: 'Konumu WhatsApp ile göndermeden önce müşteriden telefon numarası ve açık gönderim onayı almalısınız.',
+            }
+          }
+        }
+        if (optsRef.current.direction === 'whatsapp') {
+          const hasWaLoc = optsRef.current.nodes.some(
+            n => (n.type === 'actionNode' || n.type === 'ACTION') && (n.data as Record<string, unknown>)?.action === 'send_whatsapp_location',
+          )
+          if (!hasWaLoc) {
+            return {
+              success: false,
+              mesaj: 'Konum bilgisi gönder işlemi bu WhatsApp akışına eklenmemiş. Müşteriye kayıtlı adresi ve adres tarifini metin olarak yazın.',
             }
           }
         }

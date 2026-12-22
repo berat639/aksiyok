@@ -260,6 +260,9 @@ export function buildFlowNodePrompt(
     if (act === 'send_web_location') {
       return 'Müşteri konumu WhatsApp üzerinden göndermeni açıkça isterse alıcı telefon numarasını, birden fazla şube varsa şube seçimini ve gönderim onayını aldıktan sonra whatsappKonumGonder aracını çağır.'
     }
+    if (act === 'send_whatsapp_location') {
+      return 'Müşteri konum, harita veya yol tarifi istediğinde birden fazla şube varsa şube seçimini netleştirip whatsappKonumGonder aracını çağırarak konum pimini WhatsApp sohbetine gönder ve adres tarifini paylaş.'
+    }
     if (act === 'send_wa_message') {
       const msg = renderFlowTemplate(String(node.data.message || ''), fields)
       return msg ? `Müşteriye şu mesajı ilet: "${msg}".` : 'Müşteriye bilgilendirme mesajını ilet.'
