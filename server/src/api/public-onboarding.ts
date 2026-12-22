@@ -30,6 +30,9 @@ import {
 } from '../services/subscriptions'
 import { findTenantByHostname, invalidateTenantCache, isLocalHostname, registerAllowedTenantHostname } from '../tenancy/context'
 import { isGoogleOAuthConfigured, verifyGoogleOnboardingToken } from './google-auth'
+import { isEnvSmtpConfigured, isSmsOtpConfigured, parsePublicLeadPayload } from './public-onboarding-helpers'
+
+export { isEnvSmtpConfigured, isSmsOtpConfigured, parsePublicLeadPayload } from './public-onboarding-helpers'
 
 export { normalizeTurkishMobilePhone } from '../services/subscriptions'
 
@@ -207,12 +210,18 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
     const error = await checkAddress(String(query.address ?? ''))
     return { available: !error, error }
   })
-  .get('/plans', () => ({
-    plans: [PLAN_CATALOG.demo, PLAN_CATALOG.pro, PLAN_CATALOG.kurumsal],
-    vatRate: 20,
-    googleAuthEnabled: isGoogleOAuthConfigured(),
-    iyzicoEnabled: isIyzicoConfigured(),
-  }))
+  .get('/plans', () => {
+    const smsOtpEnabled = isSmsOtpConfigured()
+    return {
+      plans: [PLAN_CATALOG.demo, PLAN_CATALOG.pro, PLAN_CATALOG.kurumsal],
+      vatRate: 20,
+      googleAuthEnabled: isGoogleOAuthConfigured(),
+      iyzicoEnabled: isIyzicoConfigured(),
+      smsOtpEnabled,
+      emailOtpEnabled: isEnvSmtpConfigured(),
+      defaultOtpChannel: smsOtpEnabled ? 'sms' : 'email',
+    }
+  })
 
   .post('/signup/send-otp', async ({ body, cookie, request, set }) => {
     await ensureSubscriptionSchema()
@@ -702,27 +711,14 @@ export const publicOnboardingPlugin = new Elysia({ prefix: '/api/public' })
       return { error: 'Çok fazla talep gönderildi. Lütfen birkaç dakika sonra tekrar deneyin.' }
     }
 
-    const b = (body || {}) as Record<string, unknown>
-    const companyName = String(b.companyName || '').trim().slice(0, 160)
-    const contactName = String(b.contactName || '').trim().slice(0, 120)
-    const contactEmail = String(b.contactEmail || '').trim().toLowerCase().slice(0, 160)
-    const contactPhone = b.contactPhone ? String(b.contactPhone).trim().slice(0, 40) : null
-    const notes = b.notes ? String(b.notes).trim().slice(0, 2000) : null
-    const requestType = b.requestType === 'pro_upgrade' ? 'pro_upgrade' : 'kurumsal_lead'
-    const requestedPlan = requestType === 'pro_upgrade' ? 'pro' : 'kurumsal'
+    const parsed = parsePublicLeadPayload(body)
+    if (!parsed.ok) {
+      set.status = 400
+      return { error: parsed.error }
+    }
 
-    if (companyName.length < 2) {
-      set.status = 400
-      return { error: 'Firma / kurum adı en az 2 karakter olmalıdır.' }
-    }
-    if (contactName.length < 2) {
-      set.status = 400
-      return { error: 'Yetkili ad soyad en az 2 karakter olmalıdır.' }
-    }
-    if (!contactEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-      set.status = 400
-      return { error: 'Geçerli bir kurumsal e-posta adresi girin.' }
-    }
+    const { companyName, contactName, contactEmail, contactPhone, notes, requestType, requestedPlan } =
+      parsed.data
 
     const [created] = await db
       .insert(upgradeRequests)

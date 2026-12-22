@@ -46,11 +46,11 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKey, LegalDocumentDefinition> = {
     sections: [
       {
         heading: '1. 7 Günlük Ücretsiz Deneme Süresi',
-        body: '7 günlük Demo deneme süresi boyunca herhangi bir ücret tahsil edilmez. Deneme süresi sonunda ücretli pakete geçiş yapılmazsa hesap otomatik olarak borçlandırılmaz; mevcut kayıtlar salt okunur olarak korunur.',
+        body: '7 günlük ücretsiz deneme süresi boyunca tüm özellikler açıktır ve herhangi bir ücret tahsil edilmez. Deneme süresi sonunda ücretli aboneliğe geçiş yapılmazsa hesap otomatik olarak borçlandırılmaz; mevcut kayıtlar salt okunur olarak korunur.',
       },
       {
         heading: '2. Aylık Abonelik İptali',
-        body: 'Ücretli Pro Paket aboneliğinizi dilediğiniz an Yönetim Paneli > İşletme ve Kayıtlar > İşletme Özet > Paket ve Abonelik Bilgileri bölümünden tek tıkla iptal edebilirsiniz. İptal işlemi gerçekleştiğinde takip eden dönem için yenileme tahsilatı durdurulur ve mevcut fatura döneminizin sonuna kadar tüm Pro özellikleri kullanmaya devam edersiniz.',
+        body: 'Ücretli aylık aboneliğinizi dilediğiniz an Yönetim Paneli > İşletme ve Kayıtlar > İşletme Özet > Paket ve Abonelik Bilgileri bölümünden tek tıkla iptal edebilirsiniz. İptal işlemi gerçekleştiğinde takip eden dönem için yenileme tahsilatı durdurulur ve mevcut fatura döneminizin sonuna kadar tüm modülleri kullanmaya devam edersiniz.',
       },
       {
         heading: '3. İade Koşulları',

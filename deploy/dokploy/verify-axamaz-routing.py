@@ -51,8 +51,10 @@ for name, rule in tenant_routers([tenant]).items():
     routers[name] = rule
 
 cases = {"marketing": ["/", "/ozellikler", "/fiyatlama", "/bilgi-merkezi/google",
-                        "/yasal/gizlilik", "/assets/site.js", "/panel-other", "/isletme-rehberi", "/apiary", "/ws-other"],
-         "panel": ["/login", "/kayit?plan=demo", "/isletme/yildizdis", "/isletme/yildizdis/login",
+                        "/yasal/gizlilik", "/yasal/kvkk", "/sitemap.xml", "/favicon.ico",
+                        "/assets/site.js", "/panel-other", "/isletme-rehberi", "/apiary", "/ws-other"],
+         "panel": ["/login", "/kayit", "/kayit?plan=demo", "/kayit?plan=pro", "/kayit?plan=kurumsal",
+                   "/isletme/yildizdis", "/isletme/yildizdis/login",
                    "/isletme/yildizdis/api/direct-session-config", "/panel", "/panel/kullanicilar",
                    "/api/auth/google/start?mode=login", "/api/auth/google/callback?code=test",
                    "/api/admin/settings/calendar/callback", "/_next/static/chunks/app.js",

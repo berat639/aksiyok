@@ -30,11 +30,11 @@ export interface SubscriptionCheckoutModalProps {
 }
 
 const REQUEST_TYPE_LABELS: Record<UpgradeRequestType, string> = {
-  pro_upgrade: 'Pro Paket Geçiş Talebi (Tüm Modüller)',
+  pro_upgrade: 'Aylık Abonelik Aktivasyon Talebi (Tüm Modüller)',
   whatsapp: 'WhatsApp Business Asistanı Talebi',
   inbound_call: 'Gelen Çağrı / Santral Sesli Asistanı Talebi',
   outbound_call: 'Giden Arama & Sesli Teyit Asistanı Talebi',
-  kurumsal_lead: 'Kurumsal Paket & Çoklu Şube Teklifi',
+  kurumsal_lead: 'Özel Kurulum & Çoklu Şube Teklifi',
 }
 
 export default function SubscriptionCheckoutModal({
@@ -269,10 +269,10 @@ export default function SubscriptionCheckoutModal({
               <div style={{ minWidth: 0 }}>
                 <h3 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 700, color: 'var(--foreground)', lineHeight: 1.2 }}>
                   {view === 'Checkout'
-                    ? 'Pro Paket Abonelik ve Ödeme'
+                    ? 'Aylık Abonelik ve Ödeme'
                     : view === 'LockedFeature'
                       ? `${featureTitle || 'Bu Modül'} İçin Abonelik Gerekli`
-                      : 'Abonelik ve Destek Talebi'}
+                      : 'Abonelik ve Özel Kurulum Talebi'}
                 </h3>
                 <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: 'var(--foreground-3)' }}>
                   {view === 'Checkout'
@@ -404,7 +404,7 @@ export default function SubscriptionCheckoutModal({
                 >
                   <CreditCard size={16} color="#ffffff" />
                   <span style={{ color: '#ffffff' }}>
-                    iyzico ile Pro Pakete Geç (7.000 ₺ + KDV / ay)
+                    iyzico ile Aboneliği Başlat (7.000 ₺ + KDV / ay)
                   </span>
                 </button>
 
@@ -533,7 +533,7 @@ export default function SubscriptionCheckoutModal({
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--foreground-2)' }}>
-                    <span>Pro Paket Aylık Bedel (10 Kullanıcı · Tüm Modüller)</span>
+                    <span>Aylık Standart Abonelik (Tüm Modüller Açık)</span>
                     <strong>7.000 ₺</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--foreground-2)' }}>
@@ -569,7 +569,7 @@ export default function SubscriptionCheckoutModal({
                     }}
                   >
                     <div style={{ fontSize: '0.79rem', color: 'var(--foreground-2)', lineHeight: 1.45 }}>
-                      Dilerseniz girdiğiniz fatura bilgileriyle talebinizi doğrudan satış ekibimize iletebilirsiniz; hesabınız hızlıca Pro pakete geçirilir.
+                      Dilerseniz girdiğiniz fatura bilgileriyle talebinizi doğrudan satış ekibimize iletebilirsiniz; aboneliğiniz hızlıca aktifleştirilir.
                     </div>
                     <button
                       type="button"

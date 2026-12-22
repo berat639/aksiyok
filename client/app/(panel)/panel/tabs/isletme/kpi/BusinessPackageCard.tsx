@@ -45,11 +45,11 @@ const PLAN_STATUS_LABELS: Record<string, string> = {
 }
 
 const UPGRADE_REQ_LABELS: Record<string, string> = {
-  pro_upgrade: 'Pro Paket',
+  pro_upgrade: 'Aylık Abonelik',
   whatsapp: 'WhatsApp Asistanı',
   inbound_call: 'Gelen Arama',
   outbound_call: 'Giden Arama',
-  kurumsal_lead: 'Kurumsal Paket',
+  kurumsal_lead: 'Özel Kurulum',
 }
 
 const UPGRADE_REQ_STATUS_LABELS: Record<string, string> = {
@@ -115,12 +115,11 @@ export function BusinessPackageCard() {
   const activeCount =
     effectivePlan?.activeUsersCount ?? (demoAdmins.filter((u) => u.active !== false).length || 1)
   const planDisplayName =
-    effectivePlan?.planName ||
-    (effectivePlan?.planId === 'pro'
-      ? 'Pro Paket'
+    effectivePlan?.planId === 'pro'
+      ? 'Aylık Abonelik'
       : effectivePlan?.planId === 'kurumsal'
-        ? 'Kurumsal Paket'
-        : '7 Günlük Ücretsiz Deneme')
+        ? 'Özel Kurumsal Abonelik'
+        : effectivePlan?.planName || '7 Günlük Ücretsiz Deneme'
 
   const isDemo = !effectivePlan || effectivePlan.planId === 'demo'
   const canUpgradeToPro =
@@ -257,7 +256,7 @@ export function BusinessPackageCard() {
               }
             >
               <Sparkles size={12} color="#ffffff" />
-              <span>Pro&apos;ya Yükselt</span>
+              <span>Aboneliği Başlat</span>
             </button>
           )}
 
@@ -270,12 +269,12 @@ export function BusinessPackageCard() {
                 mode: 'RequestAssistant',
                 requestType: 'kurumsal_lead',
                 requestedPlan: 'kurumsal',
-                featureTitle: 'Kurumsal Paket',
+                featureTitle: 'Özel Kurulum',
               })
             }
           >
             <ShieldCheck size={12} />
-            <span>Kurumsal</span>
+            <span>Özel Kurulum</span>
           </button>
 
           {isDemo && effectivePlan?.adminOnlyUsers && adminOnlyUsers.length < maxAllowedUsers && (
@@ -428,8 +427,8 @@ export function BusinessPackageCard() {
       {confirmCancelSub && (
         <ConfirmModal
           isOpen={true}
-          title="Pro Aboneliği İptal Et"
-          message="Pro paket otomatik yenilemesini iptal etmek istediğinize emin misiniz? Mevcut fatura döneminizin sonuna kadar tüm Pro modüllerini kullanmaya devam edebilirsiniz."
+          title="Aboneliği İptal Et"
+          message="Aylık abonelik otomatik yenilemesini iptal etmek istediğinize emin misiniz? Mevcut fatura döneminizin sonuna kadar tüm modülleri kullanmaya devam edebilirsiniz."
           confirmText="Evet, Aboneliği İptal Et"
           cancelText="Vazgeç"
           variant="warning"

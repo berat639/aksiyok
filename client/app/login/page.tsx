@@ -23,17 +23,22 @@ function mapOAuthError(code: string | null): string {
   if (!code) return ''
   switch (code) {
     case 'oturum_gecersiz':
-      return 'Otomatik girişin süresi doldu veya bağlantı kullanıldı. Lütfen giriş yapın.'
+    case 'google_oturum_gecersiz':
+      return 'Otomatik girişin süresi doldu veya bağlantı kullanıldı. Lütfen tekrar giriş yapın.'
     case 'isletme_yetkisi_yok':
       return 'Bu işletmeye giriş yetkiniz yok.'
     case 'google_yapilandirilmamis':
       return 'Google ile giriş bu sunucuda henüz yapılandırılmamış. Lütfen e-posta ve şifrenizle giriş yapın.'
     case 'google_iptal':
       return 'Google ile giriş işlemi iptal edildi.'
+    case 'google_eposta_dogrulanmamis':
+      return 'Google hesabınızın e-posta adresi doğrulanmamış. Lütfen doğrulanmış bir hesapla veya e-posta/şifre ile giriş yapın.'
     case 'hesap_donduruldu':
+    case 'hesap_askida':
+    case 'isletme_dondurulmus':
       return 'Bu hesap veya bağlı olduğu işletme pasif durumdadır. Lütfen yöneticinizle iletişime geçin.'
     case 'hesap_bulunamadi':
-      return 'Bu Google hesabına bağlı bir kayıt bulunamadı. Aşağıdaki bağlantıdan 7 günlük ücretsiz Demo başlatabilirsiniz.'
+      return 'Bu Google hesabına bağlı bir kayıt bulunamadı. Aşağıdaki bağlantıdan 7 günlük ücretsiz denemeyi başlatabilirsiniz.'
     default:
       return 'Google ile oturum açılırken bir hata oluştu. Lütfen tekrar deneyin veya e-posta ile giriş yapın.'
   }
@@ -236,7 +241,7 @@ function LoginFormContent() {
           }}
         >
           <Link
-            href="/kayit?plan=demo"
+            href="/kayit"
             style={{
               color: 'var(--pc-tint-fg)',
               fontWeight: 700,
@@ -244,7 +249,7 @@ function LoginFormContent() {
               textDecoration: 'none',
             }}
           >
-            Hesabınız yok mu? 7 Gün Ücretsiz Demo Başlatın →
+            Hesabınız yok mu? 7 Gün Ücretsiz Başlayın →
           </Link>
           <Link
             href="/kayit?plan=kurumsal"
@@ -255,7 +260,7 @@ function LoginFormContent() {
               textDecoration: 'none',
             }}
           >
-            Çok şubeli yapı veya özel kurulum için Kurumsal Teklif Alın
+            Çok şubeli yapı veya özel kurulum için Teklif Alın
           </Link>
         </div>
       </div>

@@ -71,6 +71,14 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      NETGSM_API_BASE: ${NETGSM_API_BASE:-https://api.netgsm.com.tr}
+      NETGSM_API_USERCODE: ${NETGSM_API_USERCODE:-}
+      NETGSM_API_PASSWORD: ${NETGSM_API_PASSWORD:-}
+      NETGSM_API_MSGHEADER: ${NETGSM_API_MSGHEADER:-}
+      IYZICO_API_KEY: ${IYZICO_API_KEY:-}
+      IYZICO_SECRET_KEY: ${IYZICO_SECRET_KEY:-}
+      IYZICO_BASE_URL: ${IYZICO_BASE_URL:-https://api.iyzipay.com}
+      IYZICO_CALLBACK_URL: ${IYZICO_CALLBACK_URL:-}
     depends_on:
       axamaz-db: { condition: service_healthy }
       axamaz-redis: { condition: service_healthy }

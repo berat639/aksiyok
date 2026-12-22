@@ -781,7 +781,7 @@ export default function IntegrationsTab({ apiPrefix = '/api/admin/integrations' 
               className={styles.saveButton}
               onClick={() => setSubModal({ open: true, mode: 'Checkout', requestType: 'pro_upgrade', requestedPlan: 'pro' })}
             >
-              <span>Hemen Pro Pakete Geç</span>
+              <span>Hemen Aboneliği Başlat</span>
             </button>
             <button
               type="button"
@@ -797,7 +797,7 @@ export default function IntegrationsTab({ apiPrefix = '/api/admin/integrations' 
                 })
               }
             >
-              Pro Pakete Geçiş Başvurusu Yap
+              Abonelik Başvurusu Yap
             </button>
           </div>
         </section>

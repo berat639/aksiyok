@@ -10,7 +10,7 @@ import {
   resolveIyzicoBuyerIdentityNumber,
   retrieveCheckoutForm,
 } from '../services/iyzico'
-import { ensureSubscriptionSchema, getClinicEntitlements } from '../services/subscriptions'
+import { PLAN_CATALOG, ensureSubscriptionSchema, getClinicEntitlements } from '../services/subscriptions'
 import { hostnameFromRequest, invalidateTenantCache, isLocalHostname } from '../tenancy/context'
 
 const ALLOWED_REQUEST_TYPES = new Set([
@@ -128,7 +128,7 @@ async function processIyzicoCallback(token: string, set: any) {
           .set({
             planId: 'pro',
             planStatus: 'active',
-            maxUsers: 10,
+            maxUsers: PLAN_CATALOG.pro.maxUsers,
             currentPeriodEnd: periodEnd,
           })
           .where(eq(clinics.id, paymentRow.clinicId))

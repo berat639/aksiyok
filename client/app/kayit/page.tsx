@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { IMaskInput } from 'react-imask'
 import { TR_PHONE_INTL_MASK, TR_PHONE_DEFINITIONS, stripTrCountryCodeOnPaste } from '@/lib/phone-mask'
-import { Sparkles } from 'lucide-react'
+import { Building2, CheckCircle2, Sparkles } from 'lucide-react'
 import { ThemeToggle } from '../theme-provider'
 import { businessLabel, BUSINESS_SUFFIX } from '@/lib/business-address'
 import { useAddressCheck } from '@/lib/use-address-check'
@@ -40,9 +40,13 @@ function GoogleIcon() {
 function KayitContent() {
   const searchParams = useSearchParams()
 
+  const planParam = searchParams.get('plan')
   const stepParam = searchParams.get('step')
   const errorParam = searchParams.get('error')
 
+  const [mode, setMode] = useState<'trial' | 'kurumsal'>(
+    planParam === 'kurumsal' && stepParam !== 'complete-google' ? 'kurumsal' : 'trial',
+  )
   const [isGoogleOnboarding, setIsGoogleOnboarding] = useState(stepParam === 'complete-google')
   const [step, setStep] = useState<'form' | 'otp'>('form')
 
@@ -51,11 +55,20 @@ function KayitContent() {
   const [businessName, setBusinessName] = useState('')
   const [customLabel, setCustomLabel] = useState<string | null>(null)
   const label = customLabel ?? businessLabel(businessName)
-  const check = useAddressCheck(step === 'form' ? label : '')
+  const check = useAddressCheck(mode === 'trial' && step === 'form' ? label : '')
   const [phoneNational, setPhoneNational] = useState('')
   const [email, setEmail] = useState(searchParams.get('email') || '')
   const [password, setPassword] = useState('')
-  const [otpChannel, setOtpChannel] = useState<'sms' | 'email'>('sms')
+  const [otpChannel, setOtpChannel] = useState<'sms' | 'email'>('email')
+  const [smsOtpEnabled, setSmsOtpEnabled] = useState<boolean | null>(null)
+
+  // Kurumsal / özel kurulum form fields
+  const [leadCompanyName, setLeadCompanyName] = useState('')
+  const [leadContactName, setLeadContactName] = useState(searchParams.get('name') || '')
+  const [leadContactEmail, setLeadContactEmail] = useState(searchParams.get('email') || '')
+  const [leadContactPhone, setLeadContactPhone] = useState('')
+  const [leadNotes, setLeadNotes] = useState('')
+  const [leadSubmitted, setLeadSubmitted] = useState(false)
 
   // 3 mandatory legal checkboxes
   const [consentSales, setConsentSales] = useState(false)
@@ -70,6 +83,18 @@ function KayitContent() {
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    fetch('/api/public/plans', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (!data || typeof data !== 'object') return
+        const smsAvailable = data.smsOtpEnabled === true
+        setSmsOtpEnabled(smsAvailable)
+        setOtpChannel(smsAvailable ? 'sms' : 'email')
+      })
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     if (errorParam === 'google_yapilandirilmamis') {
@@ -191,6 +216,36 @@ function KayitContent() {
     }
   }
 
+  const handleKurumsalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setLoading(true)
+    try {
+      const res = await fetch('/api/public/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyName: leadCompanyName.trim(),
+          contactName: leadContactName.trim(),
+          contactEmail: leadContactEmail.trim().toLowerCase(),
+          contactPhone: leadContactPhone ? toE164Tr(leadContactPhone) : undefined,
+          notes: leadNotes.trim() || undefined,
+          requestType: 'kurumsal_lead',
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(data.error || 'Başvurunuz iletilemedi. Lütfen bilgilerinizi kontrol edin.')
+        return
+      }
+      setLeadSubmitted(true)
+    } catch {
+      setError('Sunucuya bağlanılamadı. Lütfen tekrar deneyin.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   return (
     <div
       style={{
@@ -218,14 +273,37 @@ function KayitContent() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div>
             <h1 style={{ fontSize: '1.18rem', fontWeight: 800, margin: 0, color: 'var(--foreground)' }}>
-              İşletme Hesabı Oluştur
+              {mode === 'kurumsal' ? 'Özel Kurulum ve Kurumsal Teklif' : 'İşletme Hesabı Oluştur'}
             </h1>
             <p style={{ margin: '3px 0 0', fontSize: '0.78rem', color: 'var(--foreground-2)' }}>
-              Dakikalar içinde işletmenizi ve yapay zeka asistanınızı hazırlayın
+              {mode === 'kurumsal'
+                ? 'Çok şubeli yapı, özel santral veya özel kurulum ihtiyaçlarınızı paylaşın'
+                : 'Dakikalar içinde işletmenizi ve yapay zeka asistanınızı hazırlayın'}
             </p>
           </div>
           <ThemeToggle />
         </div>
+
+        {!isGoogleOnboarding && step === 'form' && (
+          <div className={depth.segmentTrack} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+            <button
+              type="button"
+              className={mode === 'trial' ? depth.segmentActive : depth.segment}
+              onClick={() => { setMode('trial'); setError(''); setLeadSubmitted(false) }}
+              style={{ fontSize: '0.76rem', padding: '6px 10px', justifyContent: 'center' }}
+            >
+              <span style={{ color: mode === 'trial' ? '#ffffff' : undefined }}>7 Gün Ücretsiz Başla</span>
+            </button>
+            <button
+              type="button"
+              className={mode === 'kurumsal' ? depth.segmentActive : depth.segment}
+              onClick={() => { setMode('kurumsal'); setError('') }}
+              style={{ fontSize: '0.76rem', padding: '6px 10px', justifyContent: 'center' }}
+            >
+              <span style={{ color: mode === 'kurumsal' ? '#ffffff' : undefined }}>Özel Kurulum / Teklif</span>
+            </button>
+          </div>
+        )}
 
         {error && (
           <div
@@ -245,7 +323,137 @@ function KayitContent() {
           </div>
         )}
 
-        {step === 'form' ? (
+        {mode === 'kurumsal' ? (
+          leadSubmitted ? (
+            <div
+              className={depth.subcard}
+              style={{
+                background: 'var(--btn-clinic-mint-bg)',
+                borderColor: 'var(--btn-clinic-mint-border)',
+                padding: '18px 16px',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                textAlign: 'center',
+                gap: 10,
+              }}
+            >
+              <CheckCircle2 size={28} color="var(--btn-clinic-mint-fg)" />
+              <div style={{ fontSize: '0.94rem', fontWeight: 800, color: 'var(--foreground)' }}>
+                Talebiniz Satış Ekibimize İletildi
+              </div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--foreground-2)', lineHeight: 1.5 }}>
+                Paylaştığınız bilgiler kaydedildi. Ekibimiz özel kurulum ve fiyatlandırma için en kısa sürede sizinle iletişime geçecektir.
+              </div>
+              <button
+                type="button"
+                className={depth.btnPrimary}
+                onClick={() => { setMode('trial'); setLeadSubmitted(false); setError('') }}
+                style={{ width: '100%', minHeight: 40, borderRadius: 10 }}
+              >
+                <span style={{ color: '#ffffff' }}>İsterseniz Şimdi 7 Gün Ücretsiz Deneyin</span>
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleKurumsalSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 11,
+                  background: 'var(--pc-tint)',
+                  border: '1px solid var(--pc-border)',
+                  boxShadow: 'var(--pc-clay-pale)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <Building2 size={16} color="var(--pc-tint-fg)" style={{ flexShrink: 0 }} />
+                <span style={{ fontSize: '0.77rem', fontWeight: 700, color: 'var(--pc-tint-fg)', lineHeight: 1.4 }}>
+                  Çok şubeli işletmeler ve özel entegrasyonlar için birebir kurulum desteği
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Kurum / İşletme Adı *</span>
+                  <input
+                    className={depth.input}
+                    required
+                    value={leadCompanyName}
+                    onChange={e => setLeadCompanyName(e.target.value)}
+                    placeholder="Örn: Anadolu Sağlık Grubu"
+                    autoComplete="organization"
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Yetkili Ad Soyad *</span>
+                  <input
+                    className={depth.input}
+                    required
+                    value={leadContactName}
+                    onChange={e => setLeadContactName(e.target.value)}
+                    placeholder="Örn: Ayşe Kaya"
+                    autoComplete="name"
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Kurumsal E-posta *</span>
+                  <input
+                    type="email"
+                    className={depth.input}
+                    required
+                    value={leadContactEmail}
+                    onChange={e => setLeadContactEmail(e.target.value)}
+                    placeholder="ad@kurumunuz.com"
+                    autoComplete="email"
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>Telefon (İsteğe bağlı)</span>
+                  <IMaskInput
+                    mask={TR_PHONE_INTL_MASK}
+                    definitions={TR_PHONE_DEFINITIONS}
+                    prepare={stripTrCountryCodeOnPaste}
+                    unmask={true}
+                    value={leadContactPhone}
+                    placeholder="+90 (5XX) XXX XX XX"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    className={depth.input}
+                    onAccept={val => setLeadContactPhone(String(val))}
+                  />
+                </label>
+              </div>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--foreground-2)' }}>İhtiyaç Özeti (İsteğe bağlı)</span>
+                <textarea
+                  className={depth.input}
+                  rows={3}
+                  value={leadNotes}
+                  onChange={e => setLeadNotes(e.target.value)}
+                  placeholder="Örn: 4 şube, 25 personel, SIP santral ve özel akış kurulumu..."
+                  style={{ resize: 'vertical', minHeight: 74 }}
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className={depth.btnPrimary}
+                style={{ width: '100%', minHeight: 42, borderRadius: 10, fontSize: '0.9rem', fontWeight: 700 }}
+              >
+                <span style={{ color: '#ffffff' }}>
+                  {loading ? 'Talebiniz gönderiliyor...' : 'Satış Ekibiyle İletişime Geç'}
+                </span>
+              </button>
+            </form>
+          )
+        ) : step === 'form' ? (
           /* STEP 1: SIGNUP FORM */
           <>
             <div
@@ -417,14 +625,16 @@ function KayitContent() {
                   Doğrulama Kodu Kanalı:
                 </span>
                 <div className={depth.segmentTrack}>
-                  <button
-                    type="button"
-                    className={otpChannel === 'sms' ? depth.segmentActive : depth.segment}
-                    onClick={() => setOtpChannel('sms')}
-                    style={{ fontSize: '0.75rem', padding: '3px 10px' }}
-                  >
-                    <span style={{ color: otpChannel === 'sms' ? '#ffffff' : undefined }}>SMS ile Gönder</span>
-                  </button>
+                  {smsOtpEnabled !== false && (
+                    <button
+                      type="button"
+                      className={otpChannel === 'sms' ? depth.segmentActive : depth.segment}
+                      onClick={() => setOtpChannel('sms')}
+                      style={{ fontSize: '0.75rem', padding: '3px 10px' }}
+                    >
+                      <span style={{ color: otpChannel === 'sms' ? '#ffffff' : undefined }}>SMS ile Gönder</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={otpChannel === 'email' ? depth.segmentActive : depth.segment}
