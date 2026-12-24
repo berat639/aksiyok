@@ -153,8 +153,32 @@ export async function sendWhatsAppText(to: string, creds: WhatsAppCredentials, t
   if (!data.key?.id) throw new EvolutionError(200, true)
   return { messageId: data.key.id }
 }
+export interface IncomingWhatsAppMedia {
+  kind: 'image'
+  mimeType: string
+  caption: string | null
+  provider: 'evolution' | 'meta'
+  /** Evolution: mesaj anahtarı · Meta: medya kimliği. Görsel içeriği asla tutulmaz, yalnızca yeniden indirme referansı. */
+  ref: { keyId?: string; remoteJid?: string; fromMe?: boolean; mediaId?: string }
+  sizeBytes?: number | null
+}
 export interface IncomingWhatsAppMessage {
   externalId: string; remoteJid: string; phone: string | null; text: string; fromMe: boolean; timestamp: number; pushName?: string | null
+  media?: IncomingWhatsAppMedia
+}
+
+/** Metni olmayan görsel mesajları için sohbet kaydında görünen sabit metin. */
+export const WHATSAPP_IMAGE_PLACEHOLDER_TEXT = '📷 Görsel'
+
+function parseMediaSize(raw: unknown): number | null {
+  const value = typeof raw === 'object' && raw !== null && 'low' in raw ? Number((raw as { low: unknown }).low) : Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : null
+}
+
+function cleanCaption(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  return trimmed && trimmed.length <= 4_000 ? trimmed : null
 }
 export interface EvolutionContactEntry {
   phone: string
@@ -296,7 +320,21 @@ export function parseEvolutionMessages(payload: unknown, now = Date.now()): Inco
       message = wrapped
     }
     const text = message?.conversation || message?.extendedTextMessage?.text || message?.buttonsResponseMessage?.selectedDisplayText || message?.listResponseMessage?.title
-    if (typeof text !== 'string' || !text.trim() || text.length > 12_000) return []
+    const image = message?.imageMessage
+    const media: IncomingWhatsAppMedia | undefined = image && typeof image === 'object'
+      ? {
+          kind: 'image',
+          mimeType: typeof image.mimetype === 'string' && image.mimetype.trim() ? image.mimetype.split(';')[0].trim().toLowerCase() : 'image/jpeg',
+          caption: cleanCaption(image.caption),
+          provider: 'evolution',
+          ref: { keyId: key.id, remoteJid: key.remoteJid, fromMe: key.fromMe === true },
+          sizeBytes: parseMediaSize(image.fileLength),
+        }
+      : undefined
+    const resolvedText = typeof text === 'string' && text.trim()
+      ? text
+      : media ? (media.caption || WHATSAPP_IMAGE_PLACEHOLDER_TEXT) : ''
+    if (typeof resolvedText !== 'string' || !resolvedText.trim() || resolvedText.length > 12_000) return []
     const phoneJid = [remoteJid, key.remoteJidAlt, data.senderPn, key.senderPn]
       .map(j => (typeof j === 'string' ? j.replace(/:\d+@/, '@') : j))
       .find(j => typeof j === 'string' && /^\d+@s\.whatsapp\.net$/.test(j))
@@ -307,10 +345,11 @@ export function parseEvolutionMessages(payload: unknown, now = Date.now()): Inco
       externalId: key.id,
       remoteJid: phone ? `${phone.slice(1)}@s.whatsapp.net` : remoteJid,
       phone,
-      text: text.trim(),
+      text: resolvedText.trim(),
       fromMe: key.fromMe === true,
       timestamp,
       ...(pushName ? { pushName } : {}),
+      ...(media ? { media } : {}),
     }]
   })
 }
@@ -378,6 +417,7 @@ export function parseN8nInboundMessages(payload: unknown, now = Date.now()): Inc
             from: msg?.from,
             timestamp: msg?.timestamp,
             type: msg?.type,
+            image: msg?.type === 'image' ? msg?.image : undefined,
             text:
               msg?.text?.body ??
               msg?.button?.text ??
@@ -430,7 +470,29 @@ export function parseN8nInboundMessages(payload: unknown, now = Date.now()): Inc
                     ? item.interactive.list_reply.title
                     : ''
 
-    if (typeof rawText !== 'string' || !rawText.trim() || rawText.length > 12_000) return []
+    const rawImage = item?.image && typeof item.image === 'object' ? item.image : null
+    const mediaId = typeof rawImage?.id === 'string' && rawImage.id.trim()
+      ? rawImage.id.trim()
+      : item?.type === 'image' && typeof item?.mediaId === 'string' && item.mediaId.trim()
+        ? item.mediaId.trim()
+        : ''
+    const media: IncomingWhatsAppMedia | undefined = mediaId
+      ? {
+          kind: 'image',
+          mimeType: typeof (rawImage?.mime_type ?? item?.mimeType) === 'string'
+            ? String(rawImage?.mime_type ?? item?.mimeType).split(';')[0].trim().toLowerCase()
+            : 'image/jpeg',
+          caption: cleanCaption(rawImage?.caption ?? item?.caption),
+          provider: 'meta',
+          ref: { mediaId },
+          sizeBytes: parseMediaSize(rawImage?.file_size ?? item?.fileSize),
+        }
+      : undefined
+    const resolvedText = typeof rawText === 'string' && rawText.trim()
+      ? rawText
+      : media ? (media.caption || WHATSAPP_IMAGE_PLACEHOLDER_TEXT) : ''
+
+    if (typeof resolvedText !== 'string' || !resolvedText.trim() || resolvedText.length > 12_000) return []
 
     let tsMs = now
     if (item?.timestamp !== undefined && item?.timestamp !== null && item?.timestamp !== '') {
@@ -451,9 +513,10 @@ export function parseN8nInboundMessages(payload: unknown, now = Date.now()): Inc
       externalId,
       remoteJid: `${phone.slice(1)}@s.whatsapp.net`,
       phone,
-      text: rawText.trim(),
+      text: resolvedText.trim(),
       fromMe: item?.fromMe === true,
       timestamp: tsMs,
+      ...(media ? { media } : {}),
     }]
   })
 }

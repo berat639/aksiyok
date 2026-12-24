@@ -1,5 +1,5 @@
 import { Type } from '@google/genai'
-import { evaluateConditionNode, flowEndMessage, lookupFollowup, renderFlowTemplate, resetStockRepeatFields, stockQuestionMessage, type FlowEdge, type FlowNode, flowToPromptText } from '../db/repositories/flows'
+import { evaluateConditionNode, flowEndMessage, flowHasStrictEdges, formatEdgeModeDirective, lookupFollowup, renderFlowTemplate, resetStockRepeatFields, resolveEdgeFlowMode, stockQuestionMessage, type FlowEdge, type FlowNode, flowToPromptText } from '../db/repositories/flows'
 import { getGreeting, getSetting } from '../db/repositories/settings'
 import { retrieveTopK, buildRagPrompt } from '../rag'
 import { getGeminiClient } from './gemini-client'
@@ -36,6 +36,8 @@ export interface FlowSimulationRequest {
   visitedEdgeIds?: string[]
   history?: Array<{ role: 'user' | 'model'; text: string }>
   userMessage?: string
+  /** WhatsApp Canlı Test: örnek görsel metni/kodu ile salt-okunur tablo araması simüle eder. */
+  simulatedImageText?: string
   manualBranch?: 'true' | 'false'
   /** 'adim' (varsayılan) | 'sesli_ayar' (sesli oturum ayarı) | 'sesli_bilgi' (sesli bilgi bankası araması) */
   kind?: 'adim' | 'sesli_ayar' | 'sesli_bilgi'
@@ -92,6 +94,7 @@ const ACTION_LABELS: Record<string, string> = {
   send_whatsapp_location: '📍 Konum bilgisi gönder',
   send_wa_location: '📍 WhatsApp’tan Konum Gönder',
   send_wa_message: '📱 WhatsApp Mesajı Gönder',
+  lookup_whatsapp_image: '📷 Görselden Oku ve Tabloda Ara',
   save_record: '💾 Veritabanına Kaydet',
 }
 
@@ -540,9 +543,100 @@ Görev:
     }
   }
 
+  // 3.6. WhatsApp Canlı Test görsel simülasyonu (salt okunur — DB'ye yazmaz, Vision çağrısı yapmaz)
+  let simulatedImageContext = ''
+  const simImageRaw = String(req.simulatedImageText || '').trim()
+  if (simImageRaw) {
+    const { findWhatsAppImageLookupActionConfig } = await import('./whatsapp-image-pipeline')
+    const { matchImageInsightsToTables } = await import('./image-table-matcher')
+    const imgCfg = findWhatsAppImageLookupActionConfig(nodes, edges)
+    const tokens = simImageRaw
+      .split(/[\s,;|\n]+/)
+      .map(t => t.trim())
+      .filter(Boolean)
+    const codes = tokens.filter(t => /\d/.test(t) && t.length >= 2).slice(0, 6)
+    const keywords = tokens.filter(t => t.length >= 2 && !codes.includes(t)).slice(0, 6)
+    const insights = {
+      okunanMetin: simImageRaw,
+      kodlar: codes.length > 0 ? codes : [simImageRaw],
+      anahtarKelimeler: keywords,
+      gorselAciklamasi: 'Canlı test görsel simülasyonu',
+      muhtemelNiyet: 'görsel sorgusu',
+    }
+
+    let matchedSummary: {
+      matches: Array<{ tablo: string; kayit: Record<string, unknown> }>
+      fieldPatch: Record<string, unknown>
+    } = { matches: [], fieldPatch: {} }
+
+    if (simClinicId) {
+      try {
+        matchedSummary = await matchImageInsightsToTables({
+          clinicId: simClinicId,
+          insights,
+          tableIdOrName: imgCfg?.targetTableId,
+          columnIds: imgCfg?.targetColumnIds,
+        })
+      } catch {}
+    }
+
+    const matchedTables = Array.from(new Set(matchedSummary.matches.map(m => m.tablo)))
+    fields['image.hasImage'] = 'true'
+    fields['image.readable'] = 'true'
+    fields['image.matched'] = matchedSummary.matches.length > 0 ? 'true' : 'false'
+    fields['image.readText'] = simImageRaw
+    fields['image.codes'] = insights.kodlar.join(', ')
+    fields['image.matchedTable'] = matchedTables[0] || ''
+    extractedFields['image.readText'] = simImageRaw
+    extractedFields['image.matched'] = fields['image.matched']
+
+    for (const [pk, pv] of Object.entries(matchedSummary.fieldPatch)) {
+      if (pv !== undefined && pv !== null) {
+        fields[pk] = Array.isArray(pv) ? pv.join(', ') : String(pv)
+      }
+    }
+
+    const scopeLabel = imgCfg?.targetTableName
+      ? `"${imgCfg.targetTableName}"${imgCfg.targetColumnNames?.length ? ` (${imgCfg.targetColumnNames.join(', ')})` : ''} tablosunda`
+      : 'tüm veri tablolarında'
+    if (matchedSummary.matches.length > 0) {
+      const matchLines = matchedSummary.matches
+        .map(m => {
+          const cols = Object.entries(m.kayit)
+            .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+            .slice(0, 6)
+            .map(([k, v]) => `${k}: ${String(v)}`)
+            .join(', ')
+          return `- [${m.tablo}] ${cols}`
+        })
+        .join('\n')
+      logs.push({
+        role: 'system',
+        text: `📷 Görsel Simülasyonu (${scopeLabel}): ✅ ${matchedSummary.matches.length} kayıt eşleşti (${matchedTables.join(', ')})\n${matchLines}`,
+      })
+      simulatedImageContext = `GÖRSEL SİMÜLASYONU EŞLEŞEN KAYITLAR (CANLI VERİTABANI — Yalnızca bu değerlerle yanıt ver):\n${matchLines}${imgCfg?.imageFoundReply ? `\nYanıt talimatı: ${imgCfg.imageFoundReply}` : ''}`
+    } else {
+      logs.push({
+        role: 'system',
+        text: `📷 Görsel Simülasyonu (${scopeLabel}): ❌ "${simImageRaw}" için eşleşen kayıt bulunamadı.`,
+      })
+      simulatedImageContext = `GÖRSEL SİMÜLASYONU: "${simImageRaw}" ${scopeLabel} bulunamadı. Uydurma bilgi verme.${imgCfg?.imageNotFoundReply ? `\nYanıt talimatı: ${imgCfg.imageNotFoundReply}` : ''}`
+    }
+
+    const imgActionNode =
+      nodes.find(n => n.type === 'ACTION' && n.data?.eventTrigger === 'on_whatsapp_image') ??
+      nodes.find(n => n.type === 'ACTION' && n.data?.action === 'lookup_whatsapp_image')
+    if (imgActionNode) {
+      currId = imgActionNode.id
+    }
+  }
+
   // 4. Advance through the flow graph
   let completed = false
   let stoppedNode: FlowNode | undefined = undefined
+  let activeIncomingEdge: FlowEdge | undefined = currId
+    ? edges.find(e => e.target === currId && visitedEdgeIds.includes(e.id))
+    : undefined
   const triggeredActions: FlowNode[] = []
   const prevVisitedSet = new Set(req.visitedNodeIds || [])
   const greetingText = await resolveGreeting(direction)
@@ -594,6 +688,10 @@ Görev:
         break
       }
       if (!visitedEdgeIds.includes(outEdge.id)) visitedEdgeIds.push(outEdge.id)
+      activeIncomingEdge = outEdge
+      if (resolveEdgeFlowMode(outEdge) === 'strict') {
+        logs.push({ role: 'system', text: '🎯 Sıkı Konuşma Geçişi: Hedef adım tamamlanana kadar konudan sapma engellenir.' })
+      }
       currId = outEdge.target
       continue
     }
@@ -616,6 +714,10 @@ Görev:
         break
       }
       if (!visitedEdgeIds.includes(outEdge.id)) visitedEdgeIds.push(outEdge.id)
+      activeIncomingEdge = outEdge
+      if (resolveEdgeFlowMode(outEdge) === 'strict') {
+        logs.push({ role: 'system', text: '🎯 Sıkı Konuşma Geçişi: Hedef adım tamamlanana kadar konudan sapma engellenir.' })
+      }
       currId = outEdge.target
       continue
     }
@@ -669,6 +771,10 @@ Görev:
         break
       }
       if (!visitedEdgeIds.includes(outEdge.id)) visitedEdgeIds.push(outEdge.id)
+      activeIncomingEdge = outEdge
+      if (resolveEdgeFlowMode(outEdge) === 'strict') {
+        logs.push({ role: 'system', text: '🎯 Sıkı Konuşma Geçişi: Hedef adım tamamlanana kadar konudan sapma engellenir.' })
+      }
       currId = outEdge.target
       continue
     }
@@ -789,6 +895,10 @@ Görev:
     if (act === 'save_record') {
       return `${actionNode.data.targetTableName ? `${actionNode.data.targetTableName} veri tablosuna` : 'Veri tablosuna'} kayıt simülasyonu tamamlandı (gerçek veritabanına yazılmadı).`
     }
+    if (act === 'lookup_whatsapp_image') {
+      const tbl = actionNode.data.targetTableName ? `“${actionNode.data.targetTableName}” tablosunda` : 'veri tablolarında'
+      return `Gönderilen görseldeki yazı ve kodlar okunup ${tbl} arandı.`
+    }
     return `${ACTION_LABELS[act] || act} işlemi tamamlandı.`
   }
 
@@ -823,6 +933,16 @@ Görev:
   } else if (stoppedNode?.type === 'END' || completed) {
     const closeMsg = stoppedNode ? flowEndMessage(stoppedNode, fields) : 'Görüşmeyi nazikçe tamamla ve iyi günler dile.'
     stepInstruction = `${triggeredActionSummary ? `Gerçekleşen işlem bilgisini müşteriye söyle: "${triggeredActionSummary}". ` : ''}Akış tamamlandı. Kapanış mesajı: "${closeMsg}".`
+  }
+
+  const edgeModeNote = activeIncomingEdge
+    ? formatEdgeModeDirective(activeIncomingEdge, flowHasStrictEdges(edges))
+    : ''
+  if (edgeModeNote && stepInstruction && stoppedNode?.type !== 'END' && !completed) {
+    stepInstruction = `${stepInstruction}\n${edgeModeNote}`
+  }
+  if (simulatedImageContext) {
+    stepInstruction = stepInstruction ? `${simulatedImageContext}\n\n${stepInstruction}` : simulatedImageContext
   }
 
   if (req.skipReply) {

@@ -15,6 +15,7 @@ import {
   verifyN8nSignature,
   verifyWebhookSecret,
   validateEvolutionUrl,
+  WHATSAPP_IMAGE_PLACEHOLDER_TEXT,
 } from './whatsapp'
 
 const now = Date.now()
@@ -47,6 +48,64 @@ describe('Evolution webhook normalization', () => {
     const [message] = parseEvolutionMessages(payload({ key: { id: 'LID', remoteJid: '123456@lid', fromMe: false } }), now)
     expect(message?.remoteJid).toBe('123456@lid')
     expect(message?.phone).toBeNull()
+  })
+
+  test('captionless image is kept with a placeholder text and only a re-download reference', () => {
+    const [message] = parseEvolutionMessages(payload({
+      message: { imageMessage: { mimetype: 'image/jpeg; codecs=x', fileLength: '48213', url: 'https://mmg.whatsapp.net/x', jpegThumbnail: 'AAAA' } },
+    }), now)
+    expect(message?.text).toBe(WHATSAPP_IMAGE_PLACEHOLDER_TEXT)
+    expect(message?.media).toEqual({
+      kind: 'image',
+      mimeType: 'image/jpeg',
+      caption: null,
+      provider: 'evolution',
+      ref: { keyId: 'ABC123', remoteJid: '905551112233@s.whatsapp.net', fromMe: false },
+      sizeBytes: 48213,
+    })
+    expect(JSON.stringify(message)).not.toContain('AAAA')
+  })
+
+  test('image caption becomes the message text and view-once images are unwrapped', () => {
+    const [captioned] = parseEvolutionMessages(payload({
+      message: { imageMessage: { mimetype: 'image/png', caption: '  Bu ürün var mı?  ', fileLength: { low: 1200 } } },
+    }), now)
+    expect(captioned?.text).toBe('Bu ürün var mı?')
+    expect(captioned?.media?.caption).toBe('Bu ürün var mı?')
+    expect(captioned?.media?.sizeBytes).toBe(1200)
+
+    const [viewOnce] = parseEvolutionMessages(payload({
+      message: { viewOnceMessageV2: { message: { imageMessage: { mimetype: 'image/webp' } } } },
+    }), now)
+    expect(viewOnce?.media?.mimeType).toBe('image/webp')
+    expect(viewOnce?.text).toBe(WHATSAPP_IMAGE_PLACEHOLDER_TEXT)
+  })
+
+  test('unsupported media without text is still ignored', () => {
+    expect(parseEvolutionMessages(payload({ message: { stickerMessage: { mimetype: 'image/webp' } } }), now)).toEqual([])
+  })
+})
+
+describe('Meta / n8n görsel mesajları', () => {
+  test('raw Meta image message keeps only the media id reference', () => {
+    const [message] = parseN8nInboundMessages({
+      object: 'whatsapp_business_account',
+      entry: [{ changes: [{ value: { messages: [{
+        id: 'wamid.IMG1', from: '905551112233', timestamp: String(Math.floor(now / 1000)), type: 'image',
+        image: { id: 'MEDIA-77', mime_type: 'image/jpeg', sha256: 'x', caption: 'Stok kodu bu' },
+      }] } }] }],
+    }, now)
+    expect(message?.text).toBe('Stok kodu bu')
+    expect(message?.media).toEqual({
+      kind: 'image', mimeType: 'image/jpeg', caption: 'Stok kodu bu', provider: 'meta', ref: { mediaId: 'MEDIA-77' }, sizeBytes: null,
+    })
+  })
+
+  test('captionless normalized n8n image uses the placeholder text', () => {
+    const [message] = parseN8nInboundMessages({ from: '905551112233', type: 'image', mediaId: 'MEDIA-88', mimeType: 'image/png' }, now)
+    expect(message?.text).toBe(WHATSAPP_IMAGE_PLACEHOLDER_TEXT)
+    expect(message?.media?.ref).toEqual({ mediaId: 'MEDIA-88' })
+    expect(message?.media?.mimeType).toBe('image/png')
   })
 })
 

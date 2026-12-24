@@ -243,6 +243,10 @@ export async function prepareWhatsAppTurnContext(params: {
   isVagueOpening: boolean
   existingActiveContext?: ActiveDynamicContextState | null
   stepPromptPrefix?: string
+  extraFieldPatch?: Record<string, unknown>
+  extraPromptContext?: string
+  extraStepGuardNote?: string
+  eventTrigger?: import('../db/repositories/flows').FlowEventTrigger
 }): Promise<{
   waEngine: FlowEngine | null
   flowStepInstruction: string
@@ -271,6 +275,17 @@ export async function prepareWhatsAppTurnContext(params: {
   if (linkContext?.promptContext) {
     dynamicProfileContext += linkContext.promptContext
   }
+  if (params.extraPromptContext) {
+    dynamicProfileContext += params.extraPromptContext
+  }
+
+  const combinedFieldPatch: Record<string, unknown> = {
+    ...(linkContext?.fieldPatch || {}),
+    ...(params.extraFieldPatch || {}),
+  }
+  const combinedGuardNote = [linkContext?.stepGuardNote, params.extraStepGuardNote]
+    .filter((n): n is string => Boolean(n && n.trim()))
+    .join(' ')
 
   const isKnown = Boolean(params.patientId || dynFields._dynamicKnownCaller === 'true')
   if (!params.isVagueOpening) {
@@ -280,7 +295,7 @@ export async function prepareWhatsAppTurnContext(params: {
       phone: params.phone ?? undefined,
       initialFields: {
         ...dynFields,
-        ...(linkContext?.fieldPatch || {}),
+        ...combinedFieldPatch,
         ...(params.phone ? { telefon: params.phone } : {}),
         ...(isKnown ? { kayitli: 'true', 'caller.isKnownPatient': 'true' } : {}),
         ...(typeof dynFields._dynamicCallerName === 'string' ? { musteri_adi: dynFields._dynamicCallerName } : {}),
@@ -289,11 +304,11 @@ export async function prepareWhatsAppTurnContext(params: {
     if (waEngine) {
       const step = await waEngine.accept({
         fields: {
-          ...(linkContext?.fieldPatch || {}),
+          ...combinedFieldPatch,
           son_mesaj: params.incomingText,
           ...(params.phone ? { telefon: params.phone } : {}),
         },
-        eventTrigger: 'on_whatsapp_message',
+        eventTrigger: params.eventTrigger || 'on_whatsapp_message',
       })
       if (step.next?.prompt) {
         const prefix =
@@ -301,16 +316,16 @@ export async function prepareWhatsAppTurnContext(params: {
           'Sıradaki Akış Adımı Görevi:'
         flowStepInstruction = `\n${prefix} ${step.next.prompt}\n(Kullanıcı doğrudan konuya girdi; sabit karşılama cümlesini YAZMA, varsa kullanıcı mesajındaki bilgiyi önce akisBilgisiGuncelle aracını çağırarak kaydet ve doğrudan bu adımı uygula.)`
       }
-      if (linkContext?.stepGuardNote) {
+      if (combinedGuardNote) {
         flowStepInstruction = flowStepInstruction
-          ? `${flowStepInstruction}\n(${linkContext.stepGuardNote})`
-          : `\n(${linkContext.stepGuardNote})`
+          ? `${flowStepInstruction}\n(${combinedGuardNote})`
+          : `\n(${combinedGuardNote})`
       }
       if (step.completed) {
         await releaseWhatsAppFlowEngine(params.clinicId, params.conversationId)
       }
-    } else if (linkContext?.stepGuardNote) {
-      flowStepInstruction = `\n(${linkContext.stepGuardNote})`
+    } else if (combinedGuardNote) {
+      flowStepInstruction = `\n(${combinedGuardNote})`
     }
   } else {
     const savedWaGreeting =

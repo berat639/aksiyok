@@ -221,6 +221,8 @@ export const whatsappMessages = pgTable('whatsapp_messages', {
   attempts: integer('attempts').notNull().default(0),
   availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
   error: text('error'),
+  /** Görsel referansı ve kısa okuma özeti. Görsel içeriği asla saklanmaz. */
+  media: jsonb('media'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [

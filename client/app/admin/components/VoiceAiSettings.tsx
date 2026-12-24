@@ -6,7 +6,7 @@ import styles from './knowledge/KnowledgeTab.module.css'
 import { checkBrowserAudioSupport, runMicrophoneTest, type BrowserAudioSupport } from '../../../lib/browser-audio-support'
 import { normalizeTrPhone } from '../../../lib/phone-mask'
 
-export type FlowRuntimeModeOption = 'legacy' | 'observe' | 'active'
+export type FlowRuntimeModeOption = 'legacy' | 'active'
 export type AssistantChannelKey = 'inbound' | 'outbound' | 'whatsapp' | 'web'
 export type WhatsAppToneStyle = 'kurumsal' | 'samimi' | 'kisa_net'
 export type WhatsAppOffTopicAction = 'reply_only' | 'pause_ai'
@@ -58,6 +58,7 @@ export interface WhatsAppAssistantSettings {
   toneStyle: WhatsAppToneStyle
   allowEmoji: boolean
   allowLocationSharing: boolean
+  imageUnderstanding: boolean
   autoHandoverOnUnclear: boolean
   offTopicMaxStrikes: number
   offTopicAction: WhatsAppOffTopicAction
@@ -150,6 +151,7 @@ const DEFAULT_CHANNELS: AssistantChannelsPayload = {
     toneStyle: 'kurumsal',
     allowEmoji: true,
     allowLocationSharing: true,
+    imageUnderstanding: true,
     autoHandoverOnUnclear: true,
     offTopicMaxStrikes: 2,
     offTopicAction: 'reply_only',
@@ -182,32 +184,6 @@ const VOICES: Array<[string, string]> = [
   ['Alnilam', 'erkek, kararlı'], ['Schedar', 'erkek, dengeli'], ['Gacrux', 'kadın, olgun'], ['Pulcherrima', 'kadın, atılgan'],
   ['Achird', 'erkek, samimi'], ['Zubenelgenubi', 'erkek, sade'], ['Vindemiatrix', 'kadın, nazik'], ['Sadachbia', 'erkek, canlı'],
   ['Sadaltager', 'erkek, bilgili'], ['Sulafat', 'kadın, sıcak'],
-]
-
-const SCENARIO_MODE_OPTIONS: Array<{
-  id: FlowRuntimeModeOption
-  shortTitle: string
-  subtitle: string
-  description: string
-}> = [
-  {
-    id: 'legacy',
-    shortTitle: 'Serbest Sohbet',
-    subtitle: 'Esnek rehber',
-    description: 'Çizilen senaryoyu genel rehber alır; müşterinin cümlelerine göre doğal ve esnek sohbet eder.',
-  },
-  {
-    id: 'active',
-    shortTitle: 'Adım Adım Sıralı',
-    subtitle: 'Tam senaryo takibi',
-    description: 'Diyagramdaki soruları ve kuralları sırasıyla uygular; adım atlamaz ve senaryo dışına çıkmaz.',
-  },
-  {
-    id: 'observe',
-    shortTitle: 'Gözlem / Test',
-    subtitle: 'İşlem yapmadan dene',
-    description: 'Senaryo adımlarını takip eder ancak kayıt ekleme, SMS veya çağrı aktarma gibi gerçek işlemleri çalıştırmaz.',
-  },
 ]
 
 const WHATSAPP_TONE_OPTIONS: Array<{
@@ -276,6 +252,7 @@ const FIELD_SUBSECTION_MAP: Record<string, SubSectionKey> = {
   toneStyle: 'voice',
   allowEmoji: 'voice',
   allowLocationSharing: 'voice',
+  imageUnderstanding: 'voice',
   autoHandoverOnUnclear: 'voice',
   callSilenceTimeout: 'rules',
   callSilenceCloseTimeout: 'rules',
@@ -695,42 +672,6 @@ function CompactTogglePill({
         </InfoTooltip>
       )}
     </label>
-  )
-}
-
-function ScenarioModeSubcard({
-  channel,
-  value,
-  onChange,
-  badgeText,
-  error,
-}: {
-  channel: AssistantChannelKey
-  value: FlowRuntimeModeOption
-  onChange: (next: FlowRuntimeModeOption) => void
-  badgeText?: string
-  error?: string
-}) {
-  return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          <strong style={{ fontSize: 11.5, color: 'var(--foreground)' }}>Konuşma Senaryosu Uygulama Biçimi</strong>
-          <InfoTooltip title="Senaryo uygulama biçimi nedir?">
-            {SCENARIO_MODE_OPTIONS.map(o => `${o.shortTitle}: ${o.description}`).join(' • ')}
-          </InfoTooltip>
-        </div>
-        {badgeText && <span style={paleBadge}>{badgeText}</span>}
-      </div>
-
-      <CompactChoiceGrid
-        name={`scenario-mode-${channel}`}
-        value={value}
-        options={SCENARIO_MODE_OPTIONS}
-        onChange={onChange}
-      />
-      {error && <span role="alert" style={errorText}>{error}</span>}
-    </div>
   )
 }
 
@@ -1660,12 +1601,6 @@ export default function VoiceAiSettings({
                     onChange={greeting => patchChannel('inbound', { greeting })}
                     error={fieldErrors['inbound.greeting']}
                   />
-                  <ScenarioModeSubcard
-                    channel="inbound"
-                    value={settings.inbound.flowRuntimeMode}
-                    onChange={flowRuntimeMode => patchChannel('inbound', { flowRuntimeMode })}
-                    error={fieldErrors['inbound.flowRuntimeMode']}
-                  />
                 </div>
               )}
 
@@ -1733,13 +1668,6 @@ export default function VoiceAiSettings({
                     placeholder="Merhaba, işletmemizden arıyorum. Randevu teyit ve memnuniyet görüşmemiz için müsait misiniz?"
                     onChange={greeting => patchChannel('outbound', { greeting })}
                     error={fieldErrors['outbound.greeting']}
-                  />
-                  <ScenarioModeSubcard
-                    channel="outbound"
-                    value={settings.outbound.flowRuntimeMode}
-                    onChange={flowRuntimeMode => patchChannel('outbound', { flowRuntimeMode })}
-                    badgeText="Anketlerde Adım Adım Sıralı önerilir"
-                    error={fieldErrors['outbound.flowRuntimeMode']}
                   />
                 </div>
               )}
@@ -1818,12 +1746,6 @@ export default function VoiceAiSettings({
                     onChange={greeting => patchChannel('whatsapp', { greeting })}
                     error={fieldErrors['whatsapp.greeting']}
                   />
-                  <ScenarioModeSubcard
-                    channel="whatsapp"
-                    value={settings.whatsapp.flowRuntimeMode}
-                    onChange={flowRuntimeMode => patchChannel('whatsapp', { flowRuntimeMode })}
-                    error={fieldErrors['whatsapp.flowRuntimeMode']}
-                  />
                 </div>
               )}
 
@@ -1865,6 +1787,12 @@ export default function VoiceAiSettings({
                         tooltip="Müşteri adres veya konum sorduğunda işletmenin harita bağlantısını otomatik gönderir."
                       />
                       <CompactTogglePill
+                        checked={settings.whatsapp.imageUnderstanding}
+                        onChange={imageUnderstanding => patchChannel('whatsapp', { imageUnderstanding })}
+                        title="Görseldeki Yazıyı Oku ve Tablolarda Ara"
+                        tooltip="Müşterinin gönderdiği görseldeki yazı ve kodları okuyup işletmenin veri tablolarında arar. Görseller kaydedilmez; yalnızca okunan kısa metin ve kodlar sohbet geçmişinde tutulur."
+                      />
+                      <CompactTogglePill
                         checked={settings.whatsapp.autoHandoverOnUnclear}
                         onChange={autoHandoverOnUnclear => patchChannel('whatsapp', { autoHandoverOnUnclear })}
                         title="Çözülemeyende Yetkiliye Devret"
@@ -1904,12 +1832,6 @@ export default function VoiceAiSettings({
                         placeholder="Merhaba, hoş geldiniz! Size nasıl yardımcı olabilirim?"
                         onChange={greeting => patchChannel('web', { greeting })}
                         error={fieldErrors['web.greeting']}
-                      />
-                      <ScenarioModeSubcard
-                        channel="web"
-                        value={settings.web.flowRuntimeMode}
-                        onChange={flowRuntimeMode => patchChannel('web', { flowRuntimeMode })}
-                        error={fieldErrors['web.flowRuntimeMode']}
                       />
                     </div>
                   )}

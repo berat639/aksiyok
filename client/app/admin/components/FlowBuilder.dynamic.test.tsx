@@ -376,33 +376,13 @@ describe('FlowBuilder DOM Bileşen Testleri', () => {
     await flushAsync()
 
     expect(questionTextarea.value).toBe(initialUserQuestion)
-    const enumInput = Array.from(container.querySelectorAll('input')).find(inp =>
-      inp.placeholder.includes('danışmanlık, bilgi talebi'),
-    ) as HTMLInputElement
-    expect(enumInput).toBeDefined()
-    expect(enumInput.value).toBe('Dr. Ayşe Yılmaz, Dr. Burak Demir')
+    expect(container.textContent).toContain('(2 kayıt)')
 
-    // 4. Hazır Alan tamamen kaldırılmış olmalı; Özel Alana geçip tekrar Veri Tablosuna dönüldüğünde de AI Sorusu korunmalı
+    // 4. Hazır Alan ve Özel Alan tamamen kaldırılmış olmalı; Randevu Takvimi ve Veri Tablosu sütunu seçimi çalışmalı
     expect(container.textContent).not.toContain('Hazır Alan')
+    expect(container.textContent).not.toContain('Özel Alan')
     const tableOptionsText = Array.from(tableSelect.options).map(o => o.textContent || '')
     expect(tableOptionsText.some(t => t.includes('Randevu Takvimi'))).toBe(true)
-
-    const customTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(b =>
-      b.textContent?.includes('Özel Alan'),
-    )!
-    expect(customTab).toBeDefined()
-    await act(async () => {
-      customTab.click()
-    })
-    expect(questionTextarea.value).toBe(initialUserQuestion)
-
-    const tableTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(b =>
-      b.textContent?.includes('Veri Tablosu'),
-    )!
-    await act(async () => {
-      tableTab.click()
-    })
-    await flushAsync()
     expect(questionTextarea.value).toBe(initialUserQuestion)
 
     // 5. Kullanıcı sonrasında da AI sorusunu özgürce güncelleyebilmeli

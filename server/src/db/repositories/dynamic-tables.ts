@@ -8080,6 +8080,7 @@ export async function queryDynamicTableRecord(params: {
   tableIdOrName?: string
   searchValue?: string
   columnNameOrSlug?: string
+  columnIds?: string[]
   phone?: string
 }): Promise<{
   found: boolean
@@ -8139,17 +8140,27 @@ export async function queryDynamicTableRecord(params: {
     const colFilterSlug = colFilterRaw ? slugifyTr(colFilterRaw, '') : ''
     const colFilterLow = colFilterRaw.toLocaleLowerCase('tr-TR')
     const colFilterFold = foldTurkishAscii(colFilterRaw)
+    const colIdsSet = Array.isArray(params.columnIds)
+      ? new Set(params.columnIds.map(id => String(id || '').trim()).filter(Boolean))
+      : null
+    const hasColumnFilter = Boolean(colFilterRaw || (colIdsSet && colIdsSet.size > 0))
 
-    const resolveTargetCols = (tCols: Array<typeof dynamicColumns.$inferSelect>) =>
-      colFilterRaw
-        ? tCols.filter(
-            c =>
-              c.id === colFilterRaw ||
-              c.slug.toLowerCase() === colFilterSlug ||
-              c.name.toLocaleLowerCase('tr-TR').includes(colFilterLow) ||
-              foldTurkishAscii(c.name).includes(colFilterFold),
-          )
-        : tCols
+    const resolveTargetCols = (tCols: Array<typeof dynamicColumns.$inferSelect>) => {
+      let filtered = tCols
+      if (colIdsSet && colIdsSet.size > 0) {
+        filtered = filtered.filter(c => colIdsSet.has(c.id))
+      }
+      if (colFilterRaw) {
+        filtered = filtered.filter(
+          c =>
+            c.id === colFilterRaw ||
+            c.slug.toLowerCase() === colFilterSlug ||
+            c.name.toLocaleLowerCase('tr-TR').includes(colFilterLow) ||
+            foldTurkishAscii(c.name).includes(colFilterFold),
+        )
+      }
+      return filtered
+    }
 
     const candidateTableIds = candidateTables.map(t => t.id)
     const allCandidateTargetCols = candidateTables.flatMap(t => resolveTargetCols(colsByTable.get(t.id) ?? []))
@@ -8175,7 +8186,7 @@ export async function queryDynamicTableRecord(params: {
         const urlPred = buildUrlCandidateSqlPredicate({
           cols: allCandidateTargetCols,
           urlPartsList,
-          includeDisplayTitle: !colFilterRaw,
+          includeDisplayTitle: !hasColumnFilter,
         })
         if (urlPred) {
           candidateRows = await db
@@ -8199,7 +8210,7 @@ export async function queryDynamicTableRecord(params: {
           const urlPred = buildUrlCandidateSqlPredicate({
             cols: allCandidateTargetCols,
             urlPartsList,
-            includeDisplayTitle: !colFilterRaw,
+            includeDisplayTitle: !hasColumnFilter,
           })
           if (urlPred) sqlBranches.push(urlPred)
         }
@@ -8208,7 +8219,7 @@ export async function queryDynamicTableRecord(params: {
           clinicId,
           cols: allCandidateTargetCols,
           term: searchRaw,
-          includeDisplayTitle: !colFilterRaw,
+          includeDisplayTitle: !hasColumnFilter,
         })
         if (phrasePred) sqlBranches.push(phrasePred)
 
@@ -8220,7 +8231,7 @@ export async function queryDynamicTableRecord(params: {
                 clinicId,
                 cols: allCandidateTargetCols,
                 term: tok,
-                includeDisplayTitle: !colFilterRaw,
+                includeDisplayTitle: !hasColumnFilter,
               }),
             )
             .filter(Boolean)
@@ -8354,7 +8365,7 @@ export async function queryDynamicTableRecord(params: {
       if (strictUrlMode && urlPartsList.length > 0) {
         let bestUrlTier = 0
         for (const qUrl of urlPartsList) {
-          if (!colFilterRaw && row.displayTitle && cellMatchesParsedUrl(row.displayTitle, qUrl)) {
+          if (!hasColumnFilter && row.displayTitle && cellMatchesParsedUrl(row.displayTitle, qUrl)) {
             bestUrlTier = Math.max(bestUrlTier, 4)
           }
           for (const c of targetCols) {
@@ -8376,7 +8387,7 @@ export async function queryDynamicTableRecord(params: {
 
         if (urlPartsList.length > 0) {
           for (const qUrl of urlPartsList) {
-            if (!colFilterRaw && row.displayTitle && cellMatchesParsedUrl(row.displayTitle, qUrl)) {
+            if (!hasColumnFilter && row.displayTitle && cellMatchesParsedUrl(row.displayTitle, qUrl)) {
               tier = Math.max(tier, 4)
             }
             for (const c of targetCols) {
@@ -8389,12 +8400,12 @@ export async function queryDynamicTableRecord(params: {
 
         const titleLow = String(row.displayTitle || '').trim().toLocaleLowerCase('tr-TR')
         const titleFold = foldTurkishAscii(titleLow)
-        if (!colFilterRaw && titleFold) {
+        if (!hasColumnFilter && titleFold) {
           if (titleLow === searchLow || titleFold === searchFold) tier = Math.max(tier, 3)
           else if (titleLow.includes(searchLow) || titleFold.includes(searchFold)) tier = Math.max(tier, 2)
         }
 
-        const combinedParts: string[] = !colFilterRaw && titleFold ? [titleFold] : []
+        const combinedParts: string[] = !hasColumnFilter && titleFold ? [titleFold] : []
         for (const c of targetCols) {
           const linkedTitles = c.fieldType === 'relation' ? (linkedMap.get(row.id)?.[c.id] ?? []) : []
           const candidates = [

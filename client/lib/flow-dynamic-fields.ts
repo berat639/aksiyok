@@ -145,6 +145,92 @@ export const DYNAMIC_TABLE_ROW_EXISTS_COL_ID = '__row_exists__'
 export const VIRTUAL_APPOINTMENT_TABLE_ID = '__appointment_calendar__'
 export const VIRTUAL_APPOINTMENT_DATE_COL_ID = '__appt_date__'
 export const VIRTUAL_APPOINTMENT_TIME_COL_ID = '__appt_time__'
+export const VIRTUAL_WHATSAPP_IMAGE_TABLE_ID = '__whatsapp_image__'
+export const VIRTUAL_WHATSAPP_IMAGE_MATCHED_COL_ID = '__img_matched__'
+export const VIRTUAL_WHATSAPP_IMAGE_READABLE_COL_ID = '__img_readable__'
+export const VIRTUAL_WHATSAPP_IMAGE_READ_TEXT_COL_ID = '__img_read_text__'
+export const VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID = '__img_matched_table__'
+
+export const VIRTUAL_WHATSAPP_IMAGE_TABLE: DynamicTableDef = {
+  id: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+  clinicId: '',
+  name: 'Görsel Okuma',
+  slug: 'gorsel_okuma',
+  icon: '📷',
+  color: '#2563eb',
+  description: 'WhatsApp üzerinden gönderilen görselin okuma ve tablo eşleşme sonuçları',
+  canvasX: 0,
+  canvasY: 0,
+  sortOrder: 9998,
+  rowCount: 0,
+  archivedRowCount: 0,
+  columns: [
+    {
+      id: VIRTUAL_WHATSAPP_IMAGE_MATCHED_COL_ID,
+      clinicId: '',
+      tableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+      name: 'Eşleşen kayıt bulundu mu?',
+      slug: 'eslesen_kayit_bulundu_mu',
+      fieldType: 'boolean',
+      isPrimaryTitle: false,
+      isRequired: false,
+      isUnique: false,
+      showInTable: true,
+      width: 180,
+      sortOrder: 0,
+      config: {},
+    },
+    {
+      id: VIRTUAL_WHATSAPP_IMAGE_READABLE_COL_ID,
+      clinicId: '',
+      tableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+      name: 'Yazı veya kod okunabildi mi?',
+      slug: 'yazi_okunabildi_mi',
+      fieldType: 'boolean',
+      isPrimaryTitle: false,
+      isRequired: false,
+      isUnique: false,
+      showInTable: true,
+      width: 180,
+      sortOrder: 1,
+      config: {},
+    },
+    {
+      id: VIRTUAL_WHATSAPP_IMAGE_READ_TEXT_COL_ID,
+      clinicId: '',
+      tableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+      name: 'Okunan yazı / kod',
+      slug: 'okunan_yazi',
+      fieldType: 'text',
+      isPrimaryTitle: false,
+      isRequired: false,
+      isUnique: false,
+      showInTable: true,
+      width: 180,
+      sortOrder: 2,
+      config: {},
+    },
+    {
+      id: VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID,
+      clinicId: '',
+      tableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+      name: 'Eşleşen veri tablosu',
+      slug: 'eslesen_tablo',
+      fieldType: 'text',
+      isPrimaryTitle: false,
+      isRequired: false,
+      isUnique: false,
+      showInTable: true,
+      width: 180,
+      sortOrder: 3,
+      config: {},
+    },
+  ],
+}
+
+export function isVirtualWhatsAppImageTable(tableId?: string | null): boolean {
+  return tableId === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID
+}
 
 export const VIRTUAL_APPOINTMENT_TABLE: DynamicTableDef = {
   id: VIRTUAL_APPOINTMENT_TABLE_ID,
@@ -200,11 +286,16 @@ export function isVirtualAppointmentTable(tableId?: string | null): boolean {
 export function getSelectableFlowTables(
   tables: DynamicTableDef[] = [],
   includeAppointmentCalendar = true,
+  includeWhatsAppImage = false,
 ): DynamicTableDef[] {
-  const base = Array.isArray(tables) ? tables : []
-  if (!includeAppointmentCalendar) return base
-  if (base.some(t => t.id === VIRTUAL_APPOINTMENT_TABLE_ID)) return base
-  return [...base, VIRTUAL_APPOINTMENT_TABLE]
+  const base = Array.isArray(tables) ? [...tables] : []
+  if (includeAppointmentCalendar && !base.some(t => t.id === VIRTUAL_APPOINTMENT_TABLE_ID)) {
+    base.push(VIRTUAL_APPOINTMENT_TABLE)
+  }
+  if (includeWhatsAppImage && !base.some(t => t.id === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID)) {
+    base.push(VIRTUAL_WHATSAPP_IMAGE_TABLE)
+  }
+  return base
 }
 
 export function findSelectableFlowTable(
@@ -213,6 +304,7 @@ export function findSelectableFlowTable(
 ): DynamicTableDef | undefined {
   if (!tableId) return undefined
   if (tableId === VIRTUAL_APPOINTMENT_TABLE_ID) return VIRTUAL_APPOINTMENT_TABLE
+  if (tableId === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID) return VIRTUAL_WHATSAPP_IMAGE_TABLE
   return (tables || []).find(t => t.id === tableId)
 }
 
@@ -286,6 +378,67 @@ export function mapDynamicColumnToFlowField(
   column: DynamicColumnDef,
   relationTitlesByTableId?: RelationTitlesByTableId,
 ): DynamicFlowFieldPatch {
+  if (table.id === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID) {
+    if (column.id === VIRTUAL_WHATSAPP_IMAGE_READABLE_COL_ID) {
+      return {
+        fieldName: 'image.readable',
+        label: 'Görsel · Yazı veya kod okunabildi mi?',
+        fieldType: 'boolean',
+        enumValues: undefined,
+        sourceTableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+        sourceTableSlug: 'gorsel_okuma',
+        sourceTableName: 'Görsel Okuma',
+        sourceColumnId: VIRTUAL_WHATSAPP_IMAGE_READABLE_COL_ID,
+        sourceColumnSlug: 'yazi_okunabildi_mi',
+        sourceColumnName: 'Yazı veya kod okunabildi mi?',
+        sourceColumnType: 'boolean',
+      }
+    }
+    if (column.id === VIRTUAL_WHATSAPP_IMAGE_READ_TEXT_COL_ID) {
+      return {
+        fieldName: 'image.readText',
+        label: 'Görsel · Okunan yazı / kod',
+        fieldType: 'text',
+        enumValues: undefined,
+        sourceTableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+        sourceTableSlug: 'gorsel_okuma',
+        sourceTableName: 'Görsel Okuma',
+        sourceColumnId: VIRTUAL_WHATSAPP_IMAGE_READ_TEXT_COL_ID,
+        sourceColumnSlug: 'okunan_yazi',
+        sourceColumnName: 'Okunan yazı / kod',
+        sourceColumnType: 'text',
+      }
+    }
+    if (column.id === VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID) {
+      return {
+        fieldName: 'image.matchedTable',
+        label: 'Görsel · Eşleşen veri tablosu',
+        fieldType: 'text',
+        enumValues: undefined,
+        sourceTableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+        sourceTableSlug: 'gorsel_okuma',
+        sourceTableName: 'Görsel Okuma',
+        sourceColumnId: VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID,
+        sourceColumnSlug: 'eslesen_tablo',
+        sourceColumnName: 'Eşleşen veri tablosu',
+        sourceColumnType: 'text',
+      }
+    }
+    return {
+      fieldName: 'image.matched',
+      label: 'Görsel · Eşleşen kayıt bulundu mu?',
+      fieldType: 'boolean',
+      enumValues: undefined,
+      sourceTableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+      sourceTableSlug: 'gorsel_okuma',
+      sourceTableName: 'Görsel Okuma',
+      sourceColumnId: VIRTUAL_WHATSAPP_IMAGE_MATCHED_COL_ID,
+      sourceColumnSlug: 'eslesen_kayit_bulundu_mu',
+      sourceColumnName: 'Eşleşen kayıt bulundu mu?',
+      sourceColumnType: 'boolean',
+    }
+  }
+
   if (table.id === VIRTUAL_APPOINTMENT_TABLE_ID) {
     if (column.id === VIRTUAL_APPOINTMENT_TIME_COL_ID || column.slug === 'saat') {
       return {
@@ -467,6 +620,42 @@ export function resolveDynamicColumnMeta(
   const normalizedKey = String(fieldKey || '').trim().toLowerCase()
 
   if (
+    hint?.sourceTableId === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID ||
+    hint?.sourceColumnId === VIRTUAL_WHATSAPP_IMAGE_MATCHED_COL_ID ||
+    hint?.sourceColumnId === VIRTUAL_WHATSAPP_IMAGE_READABLE_COL_ID ||
+    hint?.sourceColumnId === VIRTUAL_WHATSAPP_IMAGE_READ_TEXT_COL_ID ||
+    hint?.sourceColumnId === VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID ||
+    normalizedKey === 'image.matched' ||
+    normalizedKey === 'image.readable' ||
+    normalizedKey === 'image.readtext' ||
+    normalizedKey === 'image.matchedtable'
+  ) {
+    const col =
+      hint?.sourceColumnId === VIRTUAL_WHATSAPP_IMAGE_READABLE_COL_ID || normalizedKey === 'image.readable'
+        ? VIRTUAL_WHATSAPP_IMAGE_TABLE.columns[1]!
+        : hint?.sourceColumnId === VIRTUAL_WHATSAPP_IMAGE_READ_TEXT_COL_ID || normalizedKey === 'image.readtext'
+        ? VIRTUAL_WHATSAPP_IMAGE_TABLE.columns[2]!
+        : hint?.sourceColumnId === VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID || normalizedKey === 'image.matchedtable'
+        ? VIRTUAL_WHATSAPP_IMAGE_TABLE.columns[3]!
+        : VIRTUAL_WHATSAPP_IMAGE_TABLE.columns[0]!
+    const mapped = mapDynamicColumnToFlowField(VIRTUAL_WHATSAPP_IMAGE_TABLE, col, relationTitlesByTableId)
+    return {
+      table: VIRTUAL_WHATSAPP_IMAGE_TABLE,
+      column: col,
+      fieldKey: mapped.fieldName,
+      label: mapped.label,
+      flowFieldType: mapped.fieldType,
+      options: [],
+      samples:
+        col.id === VIRTUAL_WHATSAPP_IMAGE_READ_TEXT_COL_ID
+          ? ['SK-1042', 'A4 Kağıt']
+          : col.id === VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID
+          ? ['Stok']
+          : ['Evet', 'Hayır'],
+    }
+  }
+
+  if (
     hint?.sourceTableId === VIRTUAL_APPOINTMENT_TABLE_ID ||
     hint?.sourceColumnId === VIRTUAL_APPOINTMENT_DATE_COL_ID ||
     hint?.sourceColumnId === VIRTUAL_APPOINTMENT_TIME_COL_ID ||
@@ -547,6 +736,10 @@ export function buildFieldLabelMap(
     tarih: 'Randevu Takvimi · Randevu Tarihi',
     saat: 'Randevu Takvimi · Randevu Saati',
     'caller.hasUpcomingAppointment': 'Randevu Takvimi · Yaklaşan randevusu var mı?',
+    'image.matched': 'Görsel · Eşleşen kayıt bulundu mu?',
+    'image.readable': 'Görsel · Yazı veya kod okunabildi mi?',
+    'image.readText': 'Görsel · Okunan yazı / kod',
+    'image.matchedTable': 'Görsel · Eşleşen veri tablosu',
   }
 
   for (const preset of presets) {
@@ -621,6 +814,8 @@ export function buildBooleanFieldSet(
     'caller.isVip',
     'caller.hasUpcomingAppointment',
     'clinic.isOpen',
+    'image.matched',
+    'image.readable',
   ])
 
   for (const table of tables) {
@@ -698,6 +893,8 @@ export function inferConditionFieldKind(params: {
     canonical === 'caller.isVip' ||
     canonical === 'caller.hasUpcomingAppointment' ||
     canonical === 'clinic.isOpen' ||
+    canonical === 'image.matched' ||
+    canonical === 'image.readable' ||
     canvasFieldNode?.fieldType === 'boolean'
   ) {
     return 'boolean'
@@ -2271,10 +2468,11 @@ export function rebindLegacyNodesToDynamicTables<T extends { id: string; type?: 
 ): { nodes: T[]; changed: boolean } {
   if (!Array.isArray(nodes) || nodes.length === 0) return { nodes, changed: false }
   const profile = explicitProfile || inferClinicDynamicProfile(tables)
-  const realTables = tables.filter((t) => !isVirtualAppointmentTable(t.id))
+  const realTables = tables.filter((t) => !isVirtualAppointmentTable(t.id) && !isVirtualWhatsAppImageTable(t.id))
   const validTableIds = new Set<string>([
     ...realTables.map((t) => t.id),
     VIRTUAL_APPOINTMENT_TABLE_ID,
+    VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
   ])
 
   let changed = false
@@ -2408,6 +2606,9 @@ export function rebindLegacyNodesToDynamicTables<T extends { id: string; type?: 
           }
         }
         if (rTableId === VIRTUAL_APPOINTMENT_TABLE_ID && rule.sourceColumnId) {
+          return nextOp !== rule.operator ? { ...rule, operator: nextOp } : rule
+        }
+        if (rTableId === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID || rField.startsWith('image.')) {
           return nextOp !== rule.operator ? { ...rule, operator: nextOp } : rule
         }
 

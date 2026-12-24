@@ -15,6 +15,20 @@ type Conversation = {
   contactName?: string | null
   isPhonebookContact?: boolean
 }
+type MessageMediaAnalysis = {
+  durum?: string
+  okunanMetin?: string
+  kodlar?: string[]
+  anahtarKelimeler?: string[]
+  gorselAciklamasi?: string
+  eslesmeSayisi?: number
+  eslesenTablolar?: string[]
+}
+type MessageMedia = {
+  kind?: string
+  caption?: string | null
+  analysis?: MessageMediaAnalysis | null
+}
 type Message = {
   id: string
   direction: string
@@ -23,6 +37,7 @@ type Message = {
   status: string
   deliveryStatus: string | null
   error: string | null
+  media?: MessageMedia | null
   createdAt: string
 }
 type StatusFilter = 'all' | 'ai' | 'staff'
@@ -70,6 +85,17 @@ const deliveryStatusLabels: Record<string, string> = {
 
 function getMessageTone(status: string): MessageStatusTone {
   return messageStatusTones[status] || 'neutral'
+}
+
+const imageStatusLabels: Record<string, string> = {
+  no_match: 'Tabloda eşleşme yok',
+  unreadable: 'Görselde net yazı okunamadı',
+  disabled: 'Görsel okuma kapalı',
+  rate_limited: 'Saatlik görsel sınırı',
+  too_large: 'Dosya boyutu büyük',
+  unsupported_type: 'Desteklenmeyen biçim',
+  not_configured: 'Medya erişimi hazır değil',
+  download_failed: 'Görsel indirilemedi',
 }
 
 function formatDeliveryStatus(raw: string | null): string | null {
@@ -369,6 +395,31 @@ export default function WhatsAppConversationsCard() {
                             </span>
                           </span>
                         </div>
+                        {message.media?.kind === 'image' && (
+                          <div className={styles.imageMetaRow} aria-label="Görsel özeti">
+                            <span className={styles.imageBadge}>📷 Görsel</span>
+                            {Array.isArray(message.media.analysis?.kodlar) &&
+                              message.media.analysis.kodlar.slice(0, 4).map(code => (
+                                <span key={code} className={styles.imageCodeChip}>
+                                  {code}
+                                </span>
+                              ))}
+                            {message.media.analysis?.durum === 'matched' && (
+                              <span className={styles.imageMatchPill}>
+                                {Array.isArray(message.media.analysis.eslesenTablolar) && message.media.analysis.eslesenTablolar.length > 0
+                                  ? `Eşleşti: ${message.media.analysis.eslesenTablolar.slice(0, 2).join(', ')}`
+                                  : `${message.media.analysis.eslesmeSayisi || 1} kayıt eşleşti`}
+                              </span>
+                            )}
+                            {message.media.analysis?.durum &&
+                              message.media.analysis.durum !== 'matched' &&
+                              imageStatusLabels[message.media.analysis.durum] && (
+                                <span className={styles.imageNotePill}>
+                                  {imageStatusLabels[message.media.analysis.durum]}
+                                </span>
+                              )}
+                          </div>
+                        )}
                         <p>{message.text}</p>
                         {message.direction === 'inbound' && message.replyText && (
                           <div className={styles.aiReplyBox}>

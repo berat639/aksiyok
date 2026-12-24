@@ -19,6 +19,7 @@ export const EXECUTABLE_ACTIONS = new Set([
   'send_wa_location',
   'send_whatsapp_location',
   'send_web_location',
+  'lookup_whatsapp_image',
   'save_record',
   'webhook',
   'set_variable',
@@ -34,6 +35,7 @@ export const FLOW_EVENT_TRIGGERS = new Set([
   'on_transfer_fail',
   'on_call_end',
   'on_whatsapp_message',
+  'on_whatsapp_image',
 ])
 
 function hasIncompleteConditionRule(items: unknown[]): boolean {
@@ -49,6 +51,50 @@ function hasIncompleteConditionRule(items: unknown[]): boolean {
     }
   }
   return false
+}
+
+/**
+ * İşlem Yap adımlarının ön-koşul kontrollerini yürütür (sarı uyarı üretir; akışı engellemez).
+ * İleride diğer aksiyonlar için kayıt/log ön-kontrolleri buradan genişletilebilir.
+ */
+export function validateActionPrerequisites(
+  node: FlowNode,
+  nodes: FlowNode[],
+  _edges: FlowEdge[],
+): FlowValidationIssue[] {
+  const warnings: FlowValidationIssue[] = []
+  const act = String(node.data?.action || '')
+  if (act === 'save_appointment_pending' || act === 'randevuOlustur') {
+    const fieldNodes = nodes.filter(n => n.type === 'FIELD')
+    const hasDate = fieldNodes.some(n => {
+      const fn = String(n.data?.fieldName || '').trim().toLowerCase()
+      return fn === 'tarih' || n.data?.fieldType === 'date' || n.data?.sourceColumnId === '__appt_date__'
+    })
+    const hasTime = fieldNodes.some(n => {
+      const fn = String(n.data?.fieldName || '').trim().toLowerCase()
+      return fn === 'saat' || n.data?.fieldType === 'time' || n.data?.sourceColumnId === '__appt_time__'
+    })
+    if (!hasDate && !hasTime) {
+      warnings.push({
+        nodeId: node.id,
+        level: 'warning',
+        message: 'Randevu oluşturmadan önce Tarih ve Saat soran bir Bilgi Al adımı eklemeniz önerilir.',
+      })
+    } else if (!hasDate) {
+      warnings.push({
+        nodeId: node.id,
+        level: 'warning',
+        message: 'Randevu oluşturmadan önce Tarih soran bir Bilgi Al adımı eklemeniz önerilir.',
+      })
+    } else if (!hasTime) {
+      warnings.push({
+        nodeId: node.id,
+        level: 'warning',
+        message: 'Randevu oluşturmadan önce Saat soran bir Bilgi Al adımı eklemeniz önerilir.',
+      })
+    }
+  }
+  return warnings
 }
 
 /** Pure graph validation. It reports issues and never mutates a saved flow. */
@@ -119,11 +165,24 @@ export function validateConversationFlow(nodes: FlowNode[], edges: FlowEdge[]): 
           issues.push({ nodeId: node.id, level: 'error', message: 'Değişken atama işlemi için değişken adı girin.' })
         }
       }
+      issues.push(...validateActionPrerequisites(node, nodes, edges))
     }
   }
   if (starts.length === 1) {
+    const isGlobalTriggerNode = (node: FlowNode) =>
+      node.type === 'ACTION' &&
+      Boolean(
+        node.data.action === 'send_web_location' ||
+          node.data.action === 'send_whatsapp_location' ||
+          node.data.action === 'lookup_whatsapp_image' ||
+          node.data.triggerKeywords ||
+          (node.data.eventTrigger && FLOW_EVENT_TRIGGERS.has(node.data.eventTrigger)),
+      )
     const reached = new Set<string>()
-    const stack = [starts[0].id]
+    const stack = [
+      starts[0].id,
+      ...nodes.filter(isGlobalTriggerNode).map(node => node.id),
+    ]
     while (stack.length) {
       const id = stack.pop()!
       if (reached.has(id)) continue
@@ -131,15 +190,7 @@ export function validateConversationFlow(nodes: FlowNode[], edges: FlowEdge[]): 
       for (const edge of outgoing.get(id) || []) stack.push(edge.target)
     }
     for (const node of nodes) {
-      const isGlobalTrigger =
-        node.type === 'ACTION' &&
-        Boolean(
-          node.data.action === 'send_web_location' ||
-            node.data.action === 'send_whatsapp_location' ||
-            node.data.triggerKeywords ||
-            (node.data.eventTrigger && FLOW_EVENT_TRIGGERS.has(node.data.eventTrigger)),
-        )
-      if (!isGlobalTrigger && !reached.has(node.id)) {
+      if (!isGlobalTriggerNode(node) && !reached.has(node.id)) {
         issues.push({ nodeId: node.id, level: 'warning', message: 'Bu adım karşılama adımından sonra kullanılmıyor.' })
       }
     }

@@ -20,6 +20,13 @@ import { normalizeBusinessTemplate } from '../platform/roles'
 import { runWithTenantContext } from '../tenancy/context'
 import { hasContactConsent, hasPatientConsent, revokeContactConsent } from './patient-consent'
 import { ensureTreatmentPlanningSchema } from '../db/treatment-planning-schema'
+import {
+  extractStoredWhatsAppMedia,
+  findWhatsAppImageLookupActionConfig,
+  formatWhatsAppMessageForHistory,
+  processInboundWhatsAppImage,
+} from './whatsapp-image-pipeline'
+import { getActiveFlow } from '../db/repositories/flows'
 
 export type StoredWhatsAppMessage = typeof whatsappMessages.$inferSelect
 const actionable = sql`${whatsappMessages.status} IN ('pending', 'processing', 'reply_ready', 'sending')`
@@ -136,14 +143,31 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
           const previous = await db.select().from(whatsappMessages).where(and(eq(whatsappMessages.conversationId, conversationId), sql`${whatsappMessages.sequence} < ${message.sequence}`))
             .orderBy(desc(whatsappMessages.sequence)).limit(25)
           const messageHistory = previous.reverse().flatMap(m => [
-            { role: m.direction === 'inbound' ? 'user' : 'model', text: m.text },
+            { role: m.direction === 'inbound' ? 'user' : 'model', text: formatWhatsAppMessageForHistory(m.text, m.media) },
             ...(m.direction === 'inbound' && m.status === 'sent' && m.replyText ? [{ role: 'model', text: m.replyText }] : []),
           ])
           const history = messageHistory.length > 0
             ? messageHistory
             : (Array.isArray(conversation.history) ? conversation.history.slice(-20) : [])
+          const incomingMedia = message.direction === 'inbound' ? extractStoredWhatsAppMedia(message.media) : null
+          const activeWaFlow = incomingMedia ? await getActiveFlow('whatsapp', clinic.id).catch(() => null) : null
+          const imageActionConfig = activeWaFlow
+            ? findWhatsAppImageLookupActionConfig(activeWaFlow.nodes, activeWaFlow.edges)
+            : null
+          const imageResult = incomingMedia
+            ? await processInboundWhatsAppImage({
+                clinicId: clinic.id,
+                conversationId,
+                messageId: message.id,
+                rawText: message.text,
+                media: incomingMedia,
+                actionConfig: imageActionConfig,
+                clinic,
+              })
+            : null
+          const effectiveUserText = imageResult ? imageResult.userText : message.text
           const isFirstTurn = history.length === 0
-          const isVagueOpening = isFirstTurn && isNonSubstantiveWhatsAppOpening(message.text)
+          const isVagueOpening = !imageResult && isFirstTurn && isNonSubstantiveWhatsAppOpening(message.text)
           const prompt = await buildSystemPrompt('', 'whatsapp')
           const { BUSINESS_PROFILE_FLOW_RULE, BUSINESS_PROFILE_MARKER } = await import('./business-profile')
           let flowStepInstruction = ''
@@ -154,11 +178,15 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
             const turnCtx = await prepareWhatsAppTurnContext({
               clinicId: clinic.id,
               conversationId,
-              incomingText: message.text,
+              incomingText: effectiveUserText,
               phone: conversation.patientPhone,
               patientId: conversation.patientId,
               isVagueOpening,
               existingActiveContext: conversation.activeDynamicContext ?? null,
+              extraFieldPatch: imageResult?.fieldPatch,
+              extraPromptContext: imageResult?.promptContext,
+              extraStepGuardNote: imageResult?.stepGuardNote,
+              eventTrigger: imageResult ? 'on_whatsapp_image' : 'on_whatsapp_message',
             })
             waEngine = turnCtx.waEngine
             flowStepInstruction = turnCtx.flowStepInstruction
@@ -182,7 +210,7 @@ async function processWhatsAppConversationInTenant(conversationId: string) {
             model: liveModel,
             textModel: textModelSetting || process.env.GEMINI_TEXT_MODEL || undefined,
             useLiveAudio: useLiveSetting === 'true',
-            text: message.text,
+            text: effectiveUserText,
             history,
             systemPrompt: `${prompt}${dynamicProfileContext}${flowStepInstruction}
 

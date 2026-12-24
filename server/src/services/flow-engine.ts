@@ -3,10 +3,14 @@ import { db } from '../db/client'
 import { flowSessions } from '../db/schema'
 import { isRemovedWebhookAction } from './flow-validation'
 import {
+  DEFAULT_STRICT_EDGE_MESSAGE,
   evaluateConditionNode,
   flowEndMessage,
+  flowHasStrictEdges,
   lookupFollowup,
   resetStockRepeatFields,
+  resolveEdgeFlowMode,
+  resolveEdgeStrictMessage,
   stockQuestionMessage,
   getActiveFlow,
   getTransferPromptConfig,
@@ -15,6 +19,7 @@ import {
   validateConversationFlow,
   type ConversationFlow,
   type FlowEdge,
+  type FlowEdgeMode,
   type FlowEventTrigger,
   type FlowNode,
 } from '../db/repositories/flows'
@@ -26,7 +31,7 @@ import {
 } from '../db/repositories/dynamic-tables'
 import { normalizeAppointmentDate, normalizeAppointmentTime } from './assistant-appointments'
 
-export type FlowRuntimeMode = 'legacy' | 'observe' | 'active'
+export type FlowRuntimeMode = 'legacy' | 'active'
 export type FlowChannel = 'web_direct' | 'web_socket' | 'phone' | 'whatsapp'
 
 export type FlowEngineEvent = {
@@ -47,6 +52,11 @@ export type FlowEngineResult = {
   replayed?: boolean
 }
 
+export type ActiveEdgePolicy = {
+  mode: FlowEdgeMode
+  strictMessage?: string
+}
+
 type StoredState = {
   flow: ConversationFlow
   currentNodeId?: string
@@ -55,6 +65,7 @@ type StoredState = {
   completedActions: string[]
   savedDynamicRecord?: boolean
   hydratedPhoneDigits?: string
+  activeEdgePolicy?: ActiveEdgePolicy
 }
 
 function extractPhoneDigitsFromFields(fields: Record<string, unknown> = {}): string {
@@ -181,15 +192,33 @@ function hasCompletedDownstreamField(flow: ConversationFlow, startNodeId: string
   return false
 }
 
+function appendEdgePolicyToPrompt(
+  basePrompt: string | undefined,
+  flow: ConversationFlow,
+  edgePolicy?: ActiveEdgePolicy,
+): string | undefined {
+  if (!basePrompt || !edgePolicy) return basePrompt
+  if (edgePolicy.mode === 'strict') {
+    const guide = edgePolicy.strictMessage?.trim() || DEFAULT_STRICT_EDGE_MESSAGE
+    return `${basePrompt}\n[SIKI KONUŞMA MODU]: Bu adım tamamlanana kadar müşterinin başka konuya geçmesine izin verme; bilgi tabanı veya konu dışı soruları bu adım bitene kadar ertele. Müşteri başka konuya saparsa şu şekilde nazikçe bu adıma geri yönlendir: "${guide}" (Müşteri işlemden açıkça vazgeçerse veya üst üste 2 kez ısrar ederse kilitlemeden kısaca yanıt ver.)`
+  }
+  if (flowHasStrictEdges(flow.edges)) {
+    return `${basePrompt}\n[SERBEST KONUŞMA MODU]: Müşteri bilgi tabanı veya yüklenen belgelerle ilgili farklı bir soru sorarsa önce rahatça yanıtla, ardından bu adımdan devam et.`
+  }
+  return basePrompt
+}
+
 export function buildFlowNodePrompt(
   flow: ConversationFlow,
   node: FlowNode,
   fields: Record<string, unknown> = {},
+  edgePolicy?: ActiveEdgePolicy,
 ): string | undefined {
+  const withPolicy = (text: string | undefined) => appendEdgePolicyToPrompt(text, flow, edgePolicy)
   if (node.type === 'FIELD') {
     if (node.data.lookupResult) return flowEndMessage(node, fields)
     if (node.data.stockResponses) {
-      return `${stockQuestionMessage(node, fields)} (Bu soruyu sorduktan sonra DUR ve müşterinin cevabını bekle.)`
+      return withPolicy(`${stockQuestionMessage(node, fields)} (Bu soruyu sorduktan sonra DUR ve müşterinin cevabını bekle.)`)
     }
     const nextEdge = edgesFrom(flow.edges, node.id)[0]
     const nextNode = nextEdge ? flow.nodes.find(n => n.id === nextEdge.target) : undefined
@@ -199,7 +228,7 @@ export function buildFlowNodePrompt(
       nextNode.data.fieldName === 'saat' &&
       !validField(nextNode, fields)
     ) {
-      return 'Hangi gün ve saat için randevu oluşturmamı istersiniz? (Bu soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; cevap almadan sıradaki adıma geçme.)'
+      return withPolicy('Hangi gün ve saat için randevu oluşturmamı istersiniz? (Bu soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; cevap almadan sıradaki adıma geçme.)')
     }
     const extractFieldSlug = (fn?: string, colSlug?: string) =>
       String(colSlug || (fn && fn.includes('__') ? fn.split('__').pop() : fn) || '')
@@ -219,14 +248,14 @@ export function buildFlowNodePrompt(
         !validField(nextNode, fields)) ||
         isDynamicNamePhonePair)
     ) {
-      return 'Randevunuz için adınızı, soyadınızı ve telefon numaranızı alabilir miyim? (Bu soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; cevap almadan sıradaki adıma geçme.)'
+      return withPolicy('Randevunuz için adınızı, soyadınızı ve telefon numaranızı alabilir miyim? (Bu soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; cevap almadan sıradaki adıma geçme.)')
     }
     const readableTarget =
       node.data.sourceTableName && node.data.sourceColumnName
         ? `${node.data.sourceTableName} · ${node.data.sourceColumnName}`
         : node.data.label || node.data.fieldName || 'Bu bilgiyi'
     const base = node.data.description || `${readableTarget} bilgisini kullanıcıdan kısa ve açık biçimde iste.`
-    return `${base} (Bu soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; cevap almadan sıradaki adıma geçme.)`
+    return withPolicy(`${base} (Bu soruyu sorduktan sonra DUR ve müşterinin konuşmasını/cevabını bekle; cevap almadan sıradaki adıma geçme.)`)
   }
   if (node.type === 'END') return flowEndMessage(node, fields)
   if (node.type === 'ACTION') {
@@ -235,7 +264,7 @@ export function buildFlowNodePrompt(
       const message = node.data.lookupResult
         ? flowEndMessage(node, fields)
         : node.data.message || 'Sizi dinliyorum, nasıl yardımcı olabilirim?'
-      return renderFlowTemplate(message, fields)
+      return withPolicy(renderFlowTemplate(message, fields))
     }
     if (act === 'switch_prompt') {
       return renderFlowTemplate(node.data.promptInstruction || node.data.message || '', fields)
@@ -283,6 +312,21 @@ export function buildFlowNodePrompt(
     if (act === 'save_record') {
       return 'Toplanan tablo verileri kaydedildi; sıradaki adıma devam et.'
     }
+    if (act === 'lookup_whatsapp_image') {
+      if (fields['image.hasImage'] === 'true') {
+        if (fields['image.matched'] === 'true') {
+          const customFound = renderFlowTemplate(String(node.data.imageFoundReply || ''), fields).trim()
+          return customFound
+            ? `${customFound} (Yalnızca yukarıdaki canlı veri tablosu eşleşmelerindeki gerçek değerleri kullan.)`
+            : 'Görselden okunan değerlerle eşleşen tablo kaydının gerçek bilgilerini (ürün, miktar, fiyat, durum vb.) müşteriye kısa ve net biçimde paylaş.'
+        }
+        const customNotFound = renderFlowTemplate(String(node.data.imageNotFoundReply || ''), fields).trim()
+        return customNotFound
+          ? customNotFound
+          : 'Görselde okunan kodu/yazıyı belirtip ilgili kaydın bulunamadığını nazikçe söyle ve müşteriden kodu veya adı yazılı olarak paylaşmasını iste.'
+      }
+      return withPolicy('Müşteriden kontrol edilecek görseli (fotoğrafı) WhatsApp üzerinden göndermesini iste.')
+    }
   }
   return undefined
 }
@@ -293,12 +337,11 @@ export async function resolveFlowRuntimeMode(clinicId?: string, direction?: stri
     : undefined
   if (dir) {
     const channelVal = await getSetting(`ai.flow_runtime_mode.${dir}`, clinicId).catch(() => null)
-    if (channelVal === 'legacy' || channelVal === 'observe' || channelVal === 'active') {
-      return channelVal
-    }
+    if (channelVal === 'active') return 'active'
+    if (channelVal === 'legacy' || channelVal === 'observe') return 'legacy'
   }
   const value = await getSetting('ai.flow_runtime_mode', clinicId).catch(() => null)
-  return value === 'active' || value === 'observe' ? value : 'legacy'
+  return value === 'active' ? 'active' : 'legacy'
 }
 
 export class FlowEngine {
@@ -345,7 +388,7 @@ export class FlowEngine {
     if (!flow) return null
     const validation = validateConversationFlow(flow.nodes, flow.edges)
     if (validation.some(issue => issue.level === 'error')) return null
-    const mode = args.mode || resolvedMode
+    const mode = args.mode || (resolvedMode === 'legacy' && flowHasStrictEdges(flow.edges) ? 'active' : resolvedMode)
     if (mode === 'legacy') return null
     const start = flow.nodes.find(node => node.type === 'START')
     const initialWithSys = injectFlowSystemVariables(cleanFields(args.initialFields, flow.nodes), {
@@ -441,6 +484,12 @@ export class FlowEngine {
 
   private next(edge?: FlowEdge) {
     this.state.currentNodeId = edge?.target
+    this.state.activeEdgePolicy = edge
+      ? {
+          mode: resolveEdgeFlowMode(edge),
+          strictMessage: resolveEdgeStrictMessage(edge),
+        }
+      : undefined
     const target = this.node()
     if (target?.type === 'ACTION' && target.data.repeatable === true) {
       this.state.completedActions = this.state.completedActions.filter(id => id !== target.id)
@@ -448,7 +497,7 @@ export class FlowEngine {
   }
 
   private promptFor(node: FlowNode) {
-    return buildFlowNodePrompt(this.state.flow, node, this.state.fields)
+    return buildFlowNodePrompt(this.state.flow, node, this.state.fields, this.state.activeEdgePolicy)
   }
 
   private async advance(): Promise<FlowEngineResult> {
@@ -523,16 +572,29 @@ export class FlowEngine {
             this.next(edgesFrom(this.state.flow.edges, node.id)[0])
             continue
           }
-          if (act === 'save_record') {
-            if (this.mode === 'observe') {
+          if (act === 'lookup_whatsapp_image') {
+            if (this.state.fields['image.hasImage'] !== 'true') {
               return {
                 success: true,
                 revision: this.revision,
                 fields: this.state.fields,
                 next: { nodeId: node.id, type: node.type, prompt: this.promptFor(node) },
-                message: 'Akış bu adımda veri tablosuna kayıt yapacaktı.',
               }
             }
+            this.state.completedActions.push(node.id)
+            const outEdge = edgesFrom(this.state.flow.edges, node.id)[0]
+            if (outEdge) {
+              this.next(outEdge)
+              continue
+            }
+            return {
+              success: true,
+              revision: this.revision,
+              fields: this.state.fields,
+              next: { nodeId: node.id, type: node.type, prompt: this.promptFor(node) },
+            }
+          }
+          if (act === 'save_record') {
             if (this.clinicId && this.clinicId !== 'memory' && !this.skipPersist) {
               const saved = await saveFlowDynamicRecord({
                 clinicId: this.clinicId,
@@ -573,7 +635,6 @@ export class FlowEngine {
             }
           }
         }
-        if (this.mode === 'observe') return { success: true, revision: this.revision, fields: this.state.fields, next: { nodeId: node.id, type: node.type, prompt: this.promptFor(node) }, message: 'Akış bu adımda bir işlem yapacaktı.' }
         if (!this.state.completedActions.includes(node.id)) {
           const prompt = this.promptFor(node)
           if ((act === 'transfer_call' || act === 'transfer') && node.data.requireConfirmation !== false) {
@@ -603,17 +664,30 @@ export class FlowEngine {
         this.state.currentNodeId = start?.id
       }
       if (event.eventTrigger) {
-        const startNode = this.state.flow.nodes.find(n => n.type === 'START')
-        const shouldJump =
-          event.eventTrigger !== 'on_whatsapp_message' ||
-          this.revision === 0 ||
-          this.state.currentNodeId === startNode?.id
-        if (shouldJump) {
-          const triggerNode = this.state.flow.nodes.find(n => n.type === 'ACTION' && n.data.eventTrigger === event.eventTrigger)
-          if (triggerNode) {
-            this.state.currentNodeId = triggerNode.id
+        if (event.eventTrigger === 'on_whatsapp_image') {
+          const imgNode =
+            this.state.flow.nodes.find(n => n.type === 'ACTION' && n.data.eventTrigger === 'on_whatsapp_image') ??
+            this.state.flow.nodes.find(n => n.type === 'ACTION' && n.data.action === 'lookup_whatsapp_image')
+          if (imgNode) {
+            this.state.currentNodeId = imgNode.id
+            this.state.completedActions = this.state.completedActions.filter(id => id !== imgNode.id)
+          }
+        } else {
+          const startNode = this.state.flow.nodes.find(n => n.type === 'START')
+          const shouldJump =
+            event.eventTrigger !== 'on_whatsapp_message' ||
+            this.revision === 0 ||
+            this.state.currentNodeId === startNode?.id
+          if (shouldJump) {
+            const triggerNode = this.state.flow.nodes.find(n => n.type === 'ACTION' && n.data.eventTrigger === event.eventTrigger)
+            if (triggerNode) {
+              this.state.currentNodeId = triggerNode.id
+            }
           }
         }
+      }
+      if (event.eventTrigger !== 'on_whatsapp_image' && event.fields?.['image.hasImage'] !== 'true') {
+        delete this.state.fields['image.hasImage']
       }
       this.state.fields = { ...this.state.fields, ...cleanFields(event.fields, this.state.flow.nodes) }
       await this.hydrateDynamicCallerIfNeeded()

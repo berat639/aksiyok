@@ -23,6 +23,9 @@ export interface FlowEdgeLike {
   source: string
   target: string
   sourceHandle?: string | null
+  flowMode?: 'free' | 'strict'
+  strictMessage?: string
+  data?: Record<string, any>
 }
 
 export interface NodeSummary {
@@ -51,8 +54,8 @@ const LOCAL_OPERATOR_LABELS: Record<string, string> = {
 const LOCAL_ACTION_LABELS: Record<string, string> = {
   save_appointment_pending: 'Randevu talebi oluşturulur (onay bekler)',
   randevuOlustur: 'Randevu oluşturulur',
-  save_patient_note: 'Hastadan not alınır ve bankoya iletilir',
-  notBirak: 'Anket / hasta notu kaydedilir',
+  save_patient_note: 'Müşteriden not alınır ve yetkiliye iletilir',
+  notBirak: 'Anket / müşteri notu kaydedilir',
   end_call: 'Bilgi verilir ve görüşme bitirilir',
   transfer_call: 'Arama yetkiliye aktarılır',
   transfer: 'Arama canlı desteğe aktarılır',
@@ -60,6 +63,7 @@ const LOCAL_ACTION_LABELS: Record<string, string> = {
   send_whatsapp_location: 'Müşteri konum istediğinde kayıtlı konum pimi ve adres tarifi WhatsApp sohbetine gönderilir',
   send_wa_location: 'WhatsApp’tan konum gönderilir',
   send_wa_message: 'WhatsApp mesajı gönderilir',
+  lookup_whatsapp_image: 'Görselden yazı veya kod okunup veri tablosunda aranır',
   save_record: 'Kayıt veritabanına eklenir',
   set_variable: GLOSSARY_ACTION_LABELS.set_variable,
   send_sms: GLOSSARY_ACTION_LABELS.send_sms,
@@ -74,10 +78,19 @@ const EVENT_LABELS: Record<string, string> = {
   on_transfer_fail: 'Aktarım başarısız olduğunda',
   on_call_end: 'Görüşme kapandığında',
   on_whatsapp_message: 'WhatsApp mesajı geldiğinde',
+  on_whatsapp_image: 'WhatsApp üzerinden görsel gönderildiğinde',
 }
 
 const WEEKDAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar']
-const BOOLEAN_FIELDS = new Set(['kayitli', 'caller.isKnownPatient', 'caller.isVip', 'caller.hasUpcomingAppointment', 'clinic.isOpen'])
+const BOOLEAN_FIELDS = new Set([
+  'kayitli',
+  'caller.isKnownPatient',
+  'caller.isVip',
+  'caller.hasUpcomingAppointment',
+  'clinic.isOpen',
+  'image.matched',
+  'image.readable',
+])
 
 /** Eski adlandırmayı yeni sözlük adına çevirir. */
 function canonicalField(field: string): string {
@@ -399,6 +412,19 @@ function traverse(nodes: FlowNodeLike[], edges: FlowEdgeLike[], fieldNames: Reco
 
   const starts = nodes.filter(n => n.type === 'startNode')
   for (const s of starts) visit(s.id, [], [])
+
+  // Olay tetikleyicili veya otomatik görsel okuma aksiyonlarından başlayan bağımsız dalları da tara.
+  const eventRoots = nodes.filter(n => {
+    if (n.type !== 'actionNode' || pathsByNode.has(n.id)) return false
+    const d = n.data || {}
+    return Boolean(d.eventTrigger || d.action === 'lookup_whatsapp_image')
+  })
+  for (const root of eventRoots) {
+    const d = root.data || {}
+    const ev = d.eventTrigger ? String(d.eventTrigger) : d.action === 'lookup_whatsapp_image' ? 'on_whatsapp_image' : ''
+    const evText = EVENT_LABELS[ev] || 'Belirli bir olay olduğunda'
+    visit(root.id, [{ id: `event:${root.id}`, positive: true, text: evText }], [])
+  }
   return { pathsByNode, inLoop, truncated }
 }
 
@@ -416,6 +442,19 @@ function nodeTitle(node: FlowNodeLike, fieldNames: Record<string, string>): stri
 
 function actionTitle(d: Record<string, any>): string {
   if (d.action === 'webhook') return 'Desteklenmeyen adım'
+  if (d.action === 'lookup_whatsapp_image') {
+    const tbl = String(d.targetTableName || '').trim()
+    const cols = Array.isArray(d.targetColumnNames)
+      ? d.targetColumnNames.map((c: unknown) => String(c || '').trim()).filter(Boolean)
+      : []
+    if (tbl && cols.length > 0) {
+      return `Görselden okunup “${tbl}” tablosunda (${cols.join(', ')}) aranır`
+    }
+    if (tbl) {
+      return `Görselden okunup “${tbl}” tablosunda aranır`
+    }
+    return LOCAL_ACTION_LABELS.lookup_whatsapp_image
+  }
   return LOCAL_ACTION_LABELS[String(d.action)] || String(d.label || 'İşlem seçilmedi')
 }
 
@@ -426,7 +465,7 @@ function doesText(node: FlowNodeLike, fieldNames: Record<string, string>): strin
     case 'endNode': return d.message ? `Görüşme sona erer. Söylenecek söz: “${String(d.message)}”` : 'Görüşme sona erer.'
     case 'fieldNode': {
       const label = String(d.label || fieldNames[d.fieldName] || 'Bu bilgi')
-      return `${label} hastadan sorulur${d.required ? ' (zorunlu)' : ''}.`
+      return `${label} müşteriden sorulur${d.required ? ' (zorunlu)' : ''}.`
     }
     case 'conditionNode': return `Şunu kontrol eder: ${describeCondition(d, fieldNames)}.`
     case 'actionNode': {
@@ -459,6 +498,9 @@ function nextTexts(node: FlowNodeLike, edges: FlowEdgeLike[], nodeMap: Map<strin
     return { lines, warnings }
   }
   if (outs.length === 0) {
+    if (node.type === 'actionNode' && node.data?.action === 'lookup_whatsapp_image') {
+      return { lines: ['Eşleşme sonucu doğrudan WhatsApp sohbetinde müşteriye yanıtlanır.'], warnings }
+    }
     warnings.push('Bu adımdan sonra hiçbir adıma bağlı değil.')
     return { lines, warnings }
   }
@@ -534,14 +576,16 @@ export function summarizeFlow(
 
     const isStart = node.type === 'startNode'
     const event = node.type === 'actionNode' && d.eventTrigger ? String(d.eventTrigger) : ''
+    const isAutoImageTrigger = node.type === 'actionNode' && d.action === 'lookup_whatsapp_image'
+    const effectiveEvent = event || (isAutoImageTrigger ? 'on_whatsapp_image' : '')
     const rawPaths = pathsByNode.get(node.id)
-    const reachable = isStart || Boolean(event) || Boolean(rawPaths && rawPaths.length > 0)
+    const reachable = isStart || Boolean(effectiveEvent) || Boolean(rawPaths && rawPaths.length > 0)
 
     let when: string[] = []
     if (isStart) {
       when = ['Görüşme başladığında']
-    } else if (event) {
-      when = [`Olay: ${EVENT_LABELS[event] || 'Belirli bir olay olduğunda'} (akıştaki sıradan bağımsız çalışır)`]
+    } else if (effectiveEvent && (!rawPaths || rawPaths.every(p => p.length === 1 && p[0]?.id === `event:${node.id}`))) {
+      when = [`Olay: ${EVENT_LABELS[effectiveEvent] || 'Belirli bir olay olduğunda'} (akıştaki sıradan bağımsız çalışır)`]
     } else if (!reachable) {
       when = ['Bu adıma hiçbir yoldan gelinmiyor.']
       warnings.push('Bu adıma hiçbir yoldan gelinmiyor; başlangıca bağlayın veya silin.')
@@ -585,7 +629,15 @@ export function flowGraphHash(nodes: FlowNodeLike[], edges: FlowEdgeLike[]): str
   }
   const payload = JSON.stringify({
     n: nodes.map(n => [n.id, n.type, clean(n.data)]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    e: edges.map(e => [e.source, e.target, e.sourceHandle || '']).sort((a, b) => a.join('>').localeCompare(b.join('>'))),
+    e: edges
+      .map(e => [
+        e.source,
+        e.target,
+        e.sourceHandle || '',
+        e.data?.flowMode || e.flowMode || 'free',
+        e.data?.strictMessage || e.strictMessage || '',
+      ])
+      .sort((a, b) => a.join('>').localeCompare(b.join('>'))),
   })
   // FNV-1a 32 bit (tarayıcı ve sunucuda aynı sonuç)
   let h = 0x811c9dc5

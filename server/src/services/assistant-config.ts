@@ -90,7 +90,9 @@ export async function buildSystemPrompt(greeting: string, direction: string = 'i
     activeFlow = await flows.getActiveFlow(direction)
     minimalFlow = Boolean(activeFlow && flows.isMinimalGreetingEndFlow(activeFlow))
     hasStructuredFlow = Boolean(activeFlow && activeFlow.nodes.length > 2)
-    flowRuntimeActive = (await resolveFlowRuntimeMode(undefined, direction)) === 'active'
+    flowRuntimeActive =
+      (await resolveFlowRuntimeMode(undefined, direction)) === 'active' ||
+      Boolean(activeFlow && flows.flowHasStrictEdges(activeFlow.edges))
   } catch { }
   const isWhatsApp = direction === 'whatsapp'
   for (const key of PROMPT_SECTION_KEYS) {

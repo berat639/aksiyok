@@ -139,10 +139,6 @@ const DIRECTION_ALLOWED_ACTIONS: Record<FlowDirection, Set<string>> = {
     'save_appointment_pending',
     'save_patient_note',
     'save_record',
-    'set_variable',
-    'send_sms',
-    'wait_reprompt',
-    'switch_prompt',
     'transfer_call',
     'send_wa_location',
     'end_call',
@@ -151,10 +147,6 @@ const DIRECTION_ALLOWED_ACTIONS: Record<FlowDirection, Set<string>> = {
     'save_appointment_pending',
     'save_patient_note',
     'save_record',
-    'set_variable',
-    'send_sms',
-    'wait_reprompt',
-    'switch_prompt',
     'transfer_call',
     'send_wa_location',
     'end_call',
@@ -163,23 +155,15 @@ const DIRECTION_ALLOWED_ACTIONS: Record<FlowDirection, Set<string>> = {
     'save_appointment_pending',
     'save_patient_note',
     'save_record',
-    'set_variable',
-    'send_sms',
-    'wait_reprompt',
-    'switch_prompt',
     'send_web_location',
-    'end_call',
   ]),
   whatsapp: new Set([
     'send_wa_message',
     'send_whatsapp_location',
+    'lookup_whatsapp_image',
     'save_appointment_pending',
     'save_patient_note',
     'save_record',
-    'set_variable',
-    'send_sms',
-    'wait_reprompt',
-    'switch_prompt',
   ]),
 }
 
@@ -273,28 +257,22 @@ export const FLOW_BUILDER_JSON_SCHEMA = {
               'save_appointment_pending',
               'save_patient_note',
               'save_record',
-              'set_variable',
-              'send_sms',
-              'wait_reprompt',
-              'switch_prompt',
               'transfer_call',
               'send_wa_location',
               'send_whatsapp_location',
               'send_web_location',
+              'lookup_whatsapp_image',
               'send_wa_message',
               'end_call',
             ],
           },
-          targetTableId: { type: 'string', description: 'ACTION=save_record olduğunda kaydedilecek tablo ID.' },
-          message: { type: 'string', description: 'END veya ACTION (end_call, send_wa_message, send_sms, wait_reprompt) için Türkçe metin.' },
-          variableName: { type: 'string' },
-          variableValue: { type: 'string' },
-          promptInstruction: { type: 'string' },
+          targetTableId: { type: 'string', description: 'ACTION=save_record veya lookup_whatsapp_image olduğunda hedef tablo ID.' },
+          message: { type: 'string', description: 'END veya ACTION (end_call, send_wa_message) için Türkçe metin.' },
           transferNumber: { type: 'string' },
           triggerKeywords: { type: 'string', description: 'Global tetikleyici kelimeler (virgülle ayrılmış). Küresel tetikleyici düğüme kenar bağlanmaz.' },
           eventTrigger: {
             type: 'string',
-            enum: ['on_silence', 'on_no_match', 'on_transfer_fail', 'on_call_end', 'on_whatsapp_message'],
+            enum: ['on_transfer_fail', 'on_whatsapp_message', 'on_whatsapp_image'],
           },
           requireConfirmation: { type: 'boolean' },
           confirmationQuestion: { type: 'string' },
@@ -391,6 +369,7 @@ export function sanitizeTurkishFlowText(raw: unknown): string {
     [/\btransfer_call\b/gi, 'yetkiliye aktarma'],
     [/\bsend_wa_location\b/gi, 'konum gönderme'],
     [/\bsend_whatsapp_location\b/gi, 'WhatsApp konum bilgisi gönderme'],
+    [/\blookup_whatsapp_image\b/gi, 'görselden okuyup tabloda arama'],
     [/\bsend_web_location\b/gi, 'konum bilgisi gönderme'],
     [/\bsend_wa_message\b/gi, 'WhatsApp mesajı gönderme'],
     [/\bsend_sms\b/gi, 'kısa mesaj gönderme'],
@@ -559,6 +538,14 @@ function normalizeActionForDirection(
       }
     }
     if (direction === 'web') {
+      if (action === 'end_call') {
+        return {
+          convertToEnd: true,
+          action: 'END',
+          label: sanitizeTurkishFlowText(rawNode.label) || 'Görüşmeyi Bitir',
+          message: sanitizeTurkishFlowText(rawNode.message) || 'Yardımcı olabileceğimiz başka bir konu olursa her zaman buradayız. İyi günler dileriz.',
+        }
+      }
       if (action === 'transfer_call') {
         return {
           action: 'save_patient_note',
@@ -579,10 +566,29 @@ function normalizeActionForDirection(
         }
       }
     }
+    if (action === 'set_variable') {
+      return {
+        action: 'save_record',
+        label: sanitizeTurkishFlowText(rawNode.label) || 'Veri Tablosuna Kaydet',
+      }
+    }
+    if (action === 'send_sms' || action === 'switch_prompt' || action === 'wait_reprompt') {
+      return direction === 'whatsapp'
+        ? {
+            action: 'send_wa_message',
+            label: sanitizeTurkishFlowText(rawNode.label) || 'WhatsApp Mesajı Gönder',
+            message: sanitizeTurkishFlowText(rawNode.message),
+          }
+        : {
+            action: 'save_patient_note',
+            label: sanitizeTurkishFlowText(rawNode.label) || 'Müşteriden Not Al',
+            message: sanitizeTurkishFlowText(rawNode.message),
+          }
+    }
     if ((direction === 'inbound' || direction === 'outbound') && action === 'send_wa_message') {
       return {
-        action: 'send_sms',
-        label: sanitizeTurkishFlowText(rawNode.label) || 'Bilgilendirme Mesajı Gönder',
+        action: 'save_patient_note',
+        label: sanitizeTurkishFlowText(rawNode.label) || 'Müşteriden Not Al',
         message: sanitizeTurkishFlowText(rawNode.message),
       }
     }

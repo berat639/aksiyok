@@ -40,6 +40,13 @@ import {
   verifyWebhookSecret,
 } from '../integrations/whatsapp'
 import { triggerWhatsAppConversation } from '../queue/whatsapp-queue'
+import {
+  extractStoredWhatsAppMedia,
+  findWhatsAppImageLookupActionConfig,
+  formatWhatsAppMessageForHistory,
+  processInboundWhatsAppImage,
+} from '../services/whatsapp-image-pipeline'
+import { getActiveFlow } from '../db/repositories/flows'
 import { buildSystemPrompt, isNonSubstantiveWhatsAppOpening, resolveLiveModel } from '../services/assistant-config'
 import { buildToolDeclarations } from '../services/assistant-tool-declarations'
 import { openSecret } from '../services/integration-secrets'
@@ -62,6 +69,7 @@ async function generateWhatsAppReplyText(
   userText: string,
   phone: string | null,
   messageId?: string,
+  incomingRawMedia?: unknown,
 ): Promise<string> {
   const businessTemplate = normalizeBusinessTemplate(clinic.businessTemplate)
   return runWithTenantContext(
@@ -87,14 +95,33 @@ async function generateWhatsAppReplyText(
         previous.find(m => m.direction === 'inbound')?.id ||
         previous[0]?.id ||
         conversationId
+      const currentRow = previous.find(m => m.id === resolvedMessageId)
+      const incomingMedia = extractStoredWhatsAppMedia(incomingRawMedia ?? currentRow?.media)
+      const activeWaFlow = incomingMedia ? await getActiveFlow('whatsapp', clinic.id).catch(() => null) : null
+      const imageActionConfig = activeWaFlow
+        ? findWhatsAppImageLookupActionConfig(activeWaFlow.nodes, activeWaFlow.edges)
+        : null
+      const imageResult = incomingMedia
+        ? await processInboundWhatsAppImage({
+            clinicId: clinic.id,
+            conversationId,
+            messageId: resolvedMessageId,
+            rawText: userText,
+            media: incomingMedia,
+            actionConfig: imageActionConfig,
+            clinic,
+          })
+        : null
+      const effectiveUserText = imageResult ? imageResult.userText : userText
       const history = previous
+        .filter(m => m.id !== resolvedMessageId)
         .reverse()
         .flatMap(m => [
-          { role: m.direction === 'inbound' ? 'user' : 'model', text: m.text },
+          { role: m.direction === 'inbound' ? 'user' : 'model', text: formatWhatsAppMessageForHistory(m.text, m.media) },
           ...(m.direction === 'inbound' && m.replyText ? [{ role: 'model', text: m.replyText }] : []),
         ])
       const isFirstTurn = history.length === 0
-      const isVagueOpening = isFirstTurn && isNonSubstantiveWhatsAppOpening(userText)
+      const isVagueOpening = !imageResult && isFirstTurn && isNonSubstantiveWhatsAppOpening(userText)
       const prompt = await buildSystemPrompt('', 'whatsapp')
       let flowStepInstruction = ''
       let dynamicProfileContext = ''
@@ -104,9 +131,13 @@ async function generateWhatsAppReplyText(
         const turnCtx = await prepareWhatsAppTurnContext({
           clinicId: clinic.id,
           conversationId,
-          incomingText: userText,
+          incomingText: effectiveUserText,
           phone,
           isVagueOpening,
+          extraFieldPatch: imageResult?.fieldPatch,
+          extraPromptContext: imageResult?.promptContext,
+          extraStepGuardNote: imageResult?.stepGuardNote,
+          eventTrigger: imageResult ? 'on_whatsapp_image' : 'on_whatsapp_message',
         })
         waEngine = turnCtx.waEngine
         flowStepInstruction = turnCtx.flowStepInstruction
@@ -131,7 +162,7 @@ async function generateWhatsAppReplyText(
         model: liveModel,
         textModel: textModelSetting || process.env.GEMINI_TEXT_MODEL || undefined,
         useLiveAudio: useLiveSetting === 'true',
-        text: userText,
+        text: effectiveUserText,
         history,
         systemPrompt: `${prompt}${flowStepInstruction}${dynamicProfileContext}
 
@@ -742,7 +773,7 @@ export const whatsappPlugin = new Elysia()
                 ),
               )
               .limit(1)
-            reply = await generateWhatsAppReplyText(clinic, conversationId, message.text, message.phone, msgRow?.id)
+            reply = await generateWhatsAppReplyText(clinic, conversationId, message.text, message.phone, msgRow?.id, message.media)
             await db.update(whatsappMessages).set({
               replyText: reply,
               status: canAutoSend ? 'reply_ready' : 'sent',

@@ -742,6 +742,66 @@
   margin: 4px 0 0;
 }
 
+.imageMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+
+.imageBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--pc-tint);
+  border: 1px solid var(--pc-border);
+  box-shadow: var(--pc-clay-pale);
+  color: var(--pc-tint-fg) !important;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.imageCodeChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: var(--card-inner);
+  border: 1px solid var(--input-border);
+  box-shadow: var(--pc-neo-inset);
+  color: var(--foreground) !important;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.imageMatchPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--btn-clinic-mint-bg);
+  border: 1px solid var(--btn-clinic-mint-border);
+  color: var(--btn-clinic-mint-fg) !important;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.imageNotePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--card-inner);
+  border: 1px solid var(--input-border);
+  color: var(--foreground-2) !important;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .message p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

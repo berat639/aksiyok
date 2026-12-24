@@ -16,9 +16,10 @@ const MAX_DIRECTIONS_LEN = 600
 
 interface AddressDirectionsCardProps {
   onToast?: (msg: string, type?: 'success' | 'error') => void
+  compact?: boolean
 }
 
-export default function AddressDirectionsCard({ onToast }: AddressDirectionsCardProps) {
+export default function AddressDirectionsCard({ onToast, compact = false }: AddressDirectionsCardProps) {
   const [units, setUnits] = useState<AddressDirectionUnit[]>([])
   const [savedMap, setSavedMap] = useState<Record<string, string>>({})
   const [draftMap, setDraftMap] = useState<Record<string, string>>({})
@@ -113,8 +114,8 @@ export default function AddressDirectionsCard({ onToast }: AddressDirectionsCard
   }
 
   return (
-    <div className={d.subcard} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className={s.spread}>
+    <div className={d.subcard} style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10, ...(compact ? { padding: 12 } : {}) }}>
+      <div className={s.spread} style={compact ? { flexWrap: 'wrap', gap: 8 } : undefined}>
         <div className={s.row} style={{ gap: 8 }}>
           <span
             aria-hidden="true"
@@ -122,8 +123,8 @@ export default function AddressDirectionsCard({ onToast }: AddressDirectionsCard
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              width: 28,
-              height: 28,
+              width: compact ? 24 : 28,
+              height: compact ? 24 : 28,
               borderRadius: 8,
               background: 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)',
               border: '1px solid #1d4ed8',
@@ -132,12 +133,12 @@ export default function AddressDirectionsCard({ onToast }: AddressDirectionsCard
               flexShrink: 0,
             }}
           >
-            <Navigation size={14} strokeWidth={2.3} color="#ffffff" />
+            <Navigation size={compact ? 12 : 14} strokeWidth={2.3} color="#ffffff" />
           </span>
-          <label htmlFor="flow-adres-tarifi" style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--foreground)', cursor: 'pointer' }}>
+          <label htmlFor="flow-adres-tarifi" style={{ fontSize: compact ? 12 : 13.5, fontWeight: 800, color: 'var(--foreground)', cursor: 'pointer' }}>
             Tam Adres Tarifi
           </label>
-          <span className={d.badge}>Tüm Asistan Akışları</span>
+          {!compact && <span className={d.badge}>Tüm Asistan Akışları</span>}
           <InfoTooltip title="Tam Adres Tarifi">
             Bina, kat, daire ve giriş tarifini yazın. Gelen arama, giden arama, web ve WhatsApp asistanlarının tümü adres veya yol tarifi sorulduğunda bu metni doğrudan paylaşır; akışta konum gönderme adımı ekli olmasa bile asistan bu tarifi kullanır.
           </InfoTooltip>
@@ -153,9 +154,9 @@ export default function AddressDirectionsCard({ onToast }: AddressDirectionsCard
               className={d.btnPrimary}
               disabled={loading || saving || !isDirty}
               onClick={() => void handleSave()}
-              style={{ minHeight: 32, padding: '5px 12px', fontSize: 12 }}
+              style={{ minHeight: compact ? 28 : 32, padding: compact ? '4px 10px' : '5px 12px', fontSize: compact ? 11 : 12 }}
             >
-              <Save size={13} color="#ffffff" />
+              <Save size={compact ? 12 : 13} color="#ffffff" />
               <span style={{ color: '#ffffff' }}>{saving ? 'Kaydediliyor…' : 'Adresi Kaydet'}</span>
             </button>
           )}

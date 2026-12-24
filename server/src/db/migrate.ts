@@ -952,6 +952,7 @@ async function runMigrations() {
   await sql`ALTER TABLE whatsapp_conversations ADD COLUMN IF NOT EXISTS last_inbound_at TIMESTAMPTZ`
   await sql`ALTER TABLE whatsapp_conversations ADD COLUMN IF NOT EXISTS sender_push_name TEXT`
   await sql`ALTER TABLE whatsapp_conversations ADD COLUMN IF NOT EXISTS active_dynamic_context JSONB`
+  await sql`ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS media JSONB`
   await sql`
     CREATE TABLE IF NOT EXISTS whatsapp_contacts (
       id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),

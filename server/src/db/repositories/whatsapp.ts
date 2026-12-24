@@ -541,6 +541,7 @@ export async function ensureWhatsAppSetupSchema() {
   await db.execute(sql`ALTER TABLE whatsapp_conversations ADD COLUMN IF NOT EXISTS last_inbound_at timestamptz`)
   await db.execute(sql`ALTER TABLE whatsapp_conversations ADD COLUMN IF NOT EXISTS sender_push_name text`)
   await db.execute(sql`ALTER TABLE whatsapp_conversations ADD COLUMN IF NOT EXISTS active_dynamic_context jsonb`)
+  await db.execute(sql`ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS media jsonb`)
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS whatsapp_contacts (
       id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -710,6 +711,7 @@ export async function recordIncomingMessage(
       conversationId: conversation.id, externalId: message.externalId, text: message.text,
       direction: message.fromMe ? 'outbound' : 'inbound',
       status: message.fromMe ? 'received' : detectOptOut(message.text) || (clinic.whatsappAiEnabled && !conversation.aiPaused) ? 'pending' : 'held',
+      ...(message.media ? { media: message.media } : {}),
     }).onConflictDoNothing().returning()
     if (!inserted) return null
     const msgDate = new Date(message.timestamp)

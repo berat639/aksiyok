@@ -15,6 +15,10 @@ export const FIELD_LABELS = {
   'call.channel': 'Görüşme kanalı',
   'call.silenceCount': 'Sessiz kalma sayısı',
   'call.durationSec': 'Görüşme süresi (saniye)',
+  'image.matched': 'Görsel · Eşleşen kayıt bulundu mu?',
+  'image.readable': 'Görsel · Yazı veya kod okunabildi mi?',
+  'image.readText': 'Görsel · Okunan yazı / kod',
+  'image.matchedTable': 'Görsel · Eşleşen veri tablosu',
 } as const
 
 /** Koşul işleçleri. `regex` listeden kaldırıldı; eski akışlarda çalışmaya devam eder. */
@@ -50,6 +54,7 @@ export const ACTION_LABELS = {
   send_sms: 'Kısa mesaj gönder',
   wait_reprompt: 'Cevap gelmezse tekrar sor',
   switch_prompt: 'Konuşma tarzını değiştir',
+  lookup_whatsapp_image: 'Görselden oku ve tabloda ara',
 } as const
 
 /** Genel terimler. */

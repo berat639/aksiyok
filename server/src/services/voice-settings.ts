@@ -14,7 +14,7 @@ export const ASSISTANT_GREETING_DEFAULTS = {
   web: 'Merhaba, web sesli asistanımıza hoş geldiniz. Size nasıl yardımcı olabilirim?',
 } as const
 
-export type FlowRuntimeModeOption = 'legacy' | 'observe' | 'active'
+export type FlowRuntimeModeOption = 'legacy' | 'active'
 export type AssistantChannelKey = 'inbound' | 'outbound' | 'whatsapp' | 'web'
 export type WhatsAppToneStyle = 'kurumsal' | 'samimi' | 'kisa_net'
 export type WhatsAppOffTopicAction = 'reply_only' | 'pause_ai'
@@ -53,6 +53,7 @@ export interface WhatsAppAssistantSettings {
   toneStyle: WhatsAppToneStyle
   allowEmoji: boolean
   allowLocationSharing: boolean
+  imageUnderstanding: boolean
   autoHandoverOnUnclear: boolean
   offTopicMaxStrikes: number
   offTopicAction: WhatsAppOffTopicAction
@@ -91,6 +92,7 @@ export const WHATSAPP_SETTINGS_DEFAULTS: Omit<WhatsAppAssistantSettings, 'greeti
   toneStyle: 'kurumsal',
   allowEmoji: true,
   allowLocationSharing: true,
+  imageUnderstanding: true,
   autoHandoverOnUnclear: true,
   offTopicMaxStrikes: 2,
   offTopicAction: 'reply_only',
@@ -496,6 +498,7 @@ export async function resolveAssistantChannelsConfig(clinicId?: string): Promise
     waToneRaw,
     waEmojiRaw,
     waLocationRaw,
+    waImageUnderstandingRaw,
     waHandoverRaw,
     waStrikesRaw,
     waActionRaw,
@@ -518,6 +521,7 @@ export async function resolveAssistantChannelsConfig(clinicId?: string): Promise
     getSetting('ai.whatsapp.tone_style', clinicId).catch(() => null),
     getSetting('ai.whatsapp.allow_emoji', clinicId).catch(() => null),
     getSetting('ai.whatsapp.allow_location_sharing', clinicId).catch(() => null),
+    getSetting('ai.whatsapp.image_understanding', clinicId).catch(() => null),
     getSetting('ai.whatsapp.auto_handover_on_unclear', clinicId).catch(() => null),
     getSetting('ai.whatsapp.off_topic_max_strikes', clinicId).catch(() => null),
     getSetting('ai.whatsapp.off_topic_action', clinicId).catch(() => null),
@@ -552,6 +556,7 @@ export async function resolveAssistantChannelsConfig(clinicId?: string): Promise
         : WHATSAPP_SETTINGS_DEFAULTS.toneStyle,
       allowEmoji: waEmojiRaw !== 'false',
       allowLocationSharing: waLocationRaw !== 'false',
+      imageUnderstanding: waImageUnderstandingRaw !== 'false',
       autoHandoverOnUnclear: waHandoverRaw !== 'false',
       offTopicMaxStrikes: Number.isInteger(waStrikesNum) && waStrikesNum >= 1 && waStrikesNum <= 5
         ? waStrikesNum
@@ -676,6 +681,9 @@ export function validateAssistantChannelsConfig(input: Record<string, unknown>):
     if (wa.allowLocationSharing !== undefined && typeof wa.allowLocationSharing !== 'boolean') {
       fieldErrors['whatsapp.allowLocationSharing'] = 'Geçersiz konum paylaşımı ayarı'
     }
+    if (wa.imageUnderstanding !== undefined && typeof wa.imageUnderstanding !== 'boolean') {
+      fieldErrors['whatsapp.imageUnderstanding'] = 'Geçersiz görsel okuma ayarı'
+    }
     if (wa.autoHandoverOnUnclear !== undefined && typeof wa.autoHandoverOnUnclear !== 'boolean') {
       fieldErrors['whatsapp.autoHandoverOnUnclear'] = 'Geçersiz otomatik devir ayarı'
     }
@@ -791,7 +799,7 @@ export async function saveAssistantChannelsConfig(
       await setGreeting(String(inbound.greeting).trim(), 'inbound', clinicId)
     }
     if (inbound.flowRuntimeMode !== undefined && ['legacy', 'observe', 'active'].includes(String(inbound.flowRuntimeMode))) {
-      const mode = String(inbound.flowRuntimeMode)
+      const mode = String(inbound.flowRuntimeMode) === 'active' ? 'active' : 'legacy'
       await setSetting('ai.flow_runtime_mode.inbound', mode, clinicId)
       await setSetting('ai.flow_runtime_mode', mode, clinicId)
     }
@@ -804,7 +812,8 @@ export async function saveAssistantChannelsConfig(
       await setGreeting(String(outbound.greeting).trim(), 'outbound', clinicId)
     }
     if (outbound.flowRuntimeMode !== undefined && ['legacy', 'observe', 'active'].includes(String(outbound.flowRuntimeMode))) {
-      await setSetting('ai.flow_runtime_mode.outbound', String(outbound.flowRuntimeMode), clinicId)
+      const mode = String(outbound.flowRuntimeMode) === 'active' ? 'active' : 'legacy'
+      await setSetting('ai.flow_runtime_mode.outbound', mode, clinicId)
     }
     if (outbound.callerId !== undefined) {
       const normalizedCaller = normalizeTurkishPhoneOrNull(String(outbound.callerId))
@@ -862,7 +871,8 @@ export async function saveAssistantChannelsConfig(
       await setGreeting(String(wa.greeting).trim(), 'whatsapp', clinicId)
     }
     if (wa.flowRuntimeMode !== undefined && ['legacy', 'observe', 'active'].includes(String(wa.flowRuntimeMode))) {
-      await setSetting('ai.flow_runtime_mode.whatsapp', String(wa.flowRuntimeMode), clinicId)
+      const mode = String(wa.flowRuntimeMode) === 'active' ? 'active' : 'legacy'
+      await setSetting('ai.flow_runtime_mode.whatsapp', mode, clinicId)
     }
     if (wa.toneStyle !== undefined && ['kurumsal', 'samimi', 'kisa_net'].includes(String(wa.toneStyle))) {
       await setSetting('ai.whatsapp.tone_style', String(wa.toneStyle), clinicId)
@@ -872,6 +882,9 @@ export async function saveAssistantChannelsConfig(
     }
     if (wa.allowLocationSharing !== undefined) {
       await setSetting('ai.whatsapp.allow_location_sharing', String(Boolean(wa.allowLocationSharing)), clinicId)
+    }
+    if (wa.imageUnderstanding !== undefined) {
+      await setSetting('ai.whatsapp.image_understanding', String(Boolean(wa.imageUnderstanding)), clinicId)
     }
     if (wa.autoHandoverOnUnclear !== undefined) {
       await setSetting('ai.whatsapp.auto_handover_on_unclear', String(Boolean(wa.autoHandoverOnUnclear)), clinicId)
@@ -898,7 +911,8 @@ export async function saveAssistantChannelsConfig(
       await setGreeting(String(web.greeting).trim(), 'web', clinicId)
     }
     if (web.flowRuntimeMode !== undefined && ['legacy', 'observe', 'active'].includes(String(web.flowRuntimeMode))) {
-      await setSetting('ai.flow_runtime_mode.web', String(web.flowRuntimeMode), clinicId)
+      const mode = String(web.flowRuntimeMode) === 'active' ? 'active' : 'legacy'
+      await setSetting('ai.flow_runtime_mode.web', mode, clinicId)
     }
   }
 

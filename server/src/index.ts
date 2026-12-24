@@ -2198,7 +2198,7 @@ const app = new Elysia()
     }
     const { setSetting } = await import('./db/repositories/settings')
     const { resolveFlowRuntimeMode } = await import('./services/flow-engine')
-    const validMode = String(mode) as 'legacy' | 'observe' | 'active'
+    const validMode = String(mode) === 'active' ? 'active' : 'legacy'
     const effectiveDirection = (rawDir as 'inbound' | 'outbound' | 'whatsapp' | 'web' | undefined) || 'inbound'
     if (rawDir && ['inbound', 'outbound', 'whatsapp', 'web'].includes(rawDir)) {
       await setSetting(`ai.flow_runtime_mode.${rawDir}`, validMode)
@@ -2494,17 +2494,24 @@ const app = new Elysia()
     const clinicId = currentClinicId()
     const { resolveVoiceSettings } = await import('./services/voice-settings')
     const { issueWebToolSessionKey, resolveFlowRuntimeMode } = await import('./services/flow-engine')
+    const { flowHasStrictEdges, getActiveFlow } = await import('./db/repositories/flows')
     const { buildToolDeclarations } = await import('./gemini')
     const { prepareLiveToolDeclarations } = await import('./services/live-model-profile')
 
-    const [voiceSettings, greetingRaw, ragContext, branding, rawTools, flowRuntimeMode] = await Promise.all([
+    const [voiceSettings, greetingRaw, ragContext, branding, rawTools, flowRuntimeMode, activeWebFlow] = await Promise.all([
       resolveVoiceSettings(clinicId ?? undefined, 'web'),
       getGreeting('web').then(g => g || getGreeting('inbound')),
       getPreWarmedRagContext(clinicId, 'web', 250),
       getBranding(),
       buildToolDeclarations('web'),
       resolveFlowRuntimeMode(clinicId ?? undefined, 'web'),
+      getActiveFlow('web', clinicId ?? undefined).catch(() => null),
     ])
+
+    const effectiveWebFlowMode =
+      flowRuntimeMode === 'legacy' && activeWebFlow && flowHasStrictEdges(activeWebFlow.edges)
+        ? 'active'
+        : flowRuntimeMode
 
     const sessionKey = clinicId ? issueWebToolSessionKey(clinicId) : undefined
     const greeting = greetingRaw ?? DEFAULT_GREETING
@@ -2517,7 +2524,7 @@ const app = new Elysia()
       model,
       rawTools.filter(t => {
         if (ASTERISK_ONLY_TOOLS.has(t.name || '')) return false
-        if (flowRuntimeMode === 'legacy' && t.name === 'akisBilgisiGuncelle') return false
+        if (effectiveWebFlowMode === 'legacy' && t.name === 'akisBilgisiGuncelle') return false
         return true
       }),
     )

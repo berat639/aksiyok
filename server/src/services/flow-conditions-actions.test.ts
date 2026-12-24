@@ -751,4 +751,195 @@ describe('Diagram Conditions & Actions — Full End-to-End Verification', () => 
     expect(compiled).toContain('randevu akışını başlatma')
     expect(compiled).not.toContain('RANDEVU OLUŞTUR')
   })
+
+  test('lookup_whatsapp_image hem doğrudan yanıt (yaprak) hem Koşul dallanması ile çalışır', async () => {
+    // 1. Yaprak (hızlı mod): Koşul bağlanmadan doğrudan yanıt talimatları kullanılır
+    const leafNodes: FlowNode[] = [
+      { id: 'start', type: 'START', position: { x: 0, y: 0 }, data: { label: 'Karşılama' } },
+      { id: 'end', type: 'END', position: { x: 0, y: 160 }, data: { label: 'Bitiş' } },
+      {
+        id: 'img_leaf',
+        type: 'ACTION',
+        position: { x: 260, y: 0 },
+        data: {
+          label: 'Görselden Oku · Stok',
+          action: 'lookup_whatsapp_image',
+          eventTrigger: 'on_whatsapp_image',
+          targetTableId: 'tbl_stok',
+          targetTableName: 'Stok',
+          targetColumnIds: ['col_kod', 'col_barkod'],
+          targetColumnNames: ['Stok Kodu', 'Barkod'],
+          imageFoundReply: 'Ürünün güncel stok adedini ve fiyatını paylaş.',
+          imageNotFoundReply: 'Ürün sistemde bulunamadı, stok kodunu yazarak paylaşmasını iste.',
+        },
+      },
+    ]
+    const leafEdges: FlowEdge[] = [{ id: 'e0', source: 'start', target: 'end' }]
+    expect(validateConversationFlow(leafNodes, leafEdges)).toEqual([])
+
+    const leafFlow: ConversationFlow = {
+      id: 'wa-img-leaf',
+      name: 'WhatsApp Görsel Hızlı Akış',
+      nodes: leafNodes,
+      edges: leafEdges,
+      isActive: true,
+      createdAt: '',
+      updatedAt: '',
+    }
+    const leafEngine = FlowEngine.fromMemory(leafFlow)
+    const foundTurn = await leafEngine.accept({
+      eventTrigger: 'on_whatsapp_image',
+      fields: { 'image.hasImage': 'true', 'image.matched': 'true', 'image.matchedTable': 'Stok' },
+    })
+    expect(foundTurn.next?.nodeId).toBe('img_leaf')
+    expect(foundTurn.next?.prompt).toContain('Ürünün güncel stok adedini ve fiyatını paylaş.')
+
+    // Aynı sohbette ikinci görsel geldiğinde de tekrar çalışır
+    const missTurn = await leafEngine.accept({
+      eventTrigger: 'on_whatsapp_image',
+      fields: { 'image.hasImage': 'true', 'image.matched': 'false', 'image.matchedTable': '' },
+    })
+    expect(missTurn.next?.nodeId).toBe('img_leaf')
+    expect(missTurn.next?.prompt).toContain('Ürün sistemde bulunamadı')
+
+    // 2. Dallanmalı mod: Görselden Oku -> Koşul (image.matched = true VE stok__miktar > 0) -> Evet / Hayır
+    const branchNodes: FlowNode[] = [
+      { id: 'start', type: 'START', position: { x: 0, y: 0 }, data: { label: 'Karşılama' } },
+      { id: 'end_main', type: 'END', position: { x: 0, y: 160 }, data: { label: 'Ana Bitiş' } },
+      {
+        id: 'img_act',
+        type: 'ACTION',
+        position: { x: 260, y: 0 },
+        data: {
+          label: 'Görselden Oku · Stok',
+          action: 'lookup_whatsapp_image',
+          eventTrigger: 'on_whatsapp_image',
+          targetTableId: 'tbl_stok',
+          targetTableName: 'Stok',
+        },
+      },
+      {
+        id: 'cond_img',
+        type: 'CONDITION',
+        position: { x: 260, y: 140 },
+        data: {
+          label: 'Eşleşti ve Stok Var mı?',
+          conditionLogic: 'AND',
+          rules: [
+            { field: 'image.matched', operator: 'equals', value: 'true' },
+            { field: 'stok__miktar', operator: 'gt', value: '0' },
+          ],
+        },
+      },
+      {
+        id: 'reply_ok',
+        type: 'ACTION',
+        position: { x: 160, y: 280 },
+        data: { action: 'send_wa_message', message: 'Ürün stoklarımızda mevcuttur.' },
+      },
+      {
+        id: 'reply_no',
+        type: 'ACTION',
+        position: { x: 380, y: 280 },
+        data: { action: 'send_wa_message', message: 'Ürün şu an stokta bulunmuyor.' },
+      },
+    ]
+    const branchEdges: FlowEdge[] = [
+      { id: 'e_main', source: 'start', target: 'end_main' },
+      { id: 'e_img_cond', source: 'img_act', target: 'cond_img' },
+      { id: 'e_yes', source: 'cond_img', target: 'reply_ok', sourceHandle: 'true' },
+      { id: 'e_no', source: 'cond_img', target: 'reply_no', sourceHandle: 'false' },
+    ]
+    // Bağımsız görsel dalındaki Koşul ve alt adımlar sahte "kullanılmıyor" uyarısı üretmemeli
+    expect(validateConversationFlow(branchNodes, branchEdges)).toEqual([])
+
+    const branchFlow: ConversationFlow = {
+      id: 'wa-img-branch',
+      name: 'WhatsApp Görsel Dallanmalı Akış',
+      nodes: branchNodes,
+      edges: branchEdges,
+      isActive: true,
+      createdAt: '',
+      updatedAt: '',
+    }
+
+    const okEngine = FlowEngine.fromMemory(branchFlow)
+    const okRes = await okEngine.accept({
+      eventTrigger: 'on_whatsapp_image',
+      fields: { 'image.hasImage': 'true', 'image.matched': 'true', stok__miktar: '5' },
+    })
+    expect(okRes.next?.nodeId).toBe('reply_ok')
+
+    const zeroStockEngine = FlowEngine.fromMemory(branchFlow)
+    const zeroRes = await zeroStockEngine.accept({
+      eventTrigger: 'on_whatsapp_image',
+      fields: { 'image.hasImage': 'true', 'image.matched': 'true', stok__miktar: '0' },
+    })
+    expect(zeroRes.next?.nodeId).toBe('reply_no')
+
+    const notFoundEngine = FlowEngine.fromMemory(branchFlow)
+    const notFoundRes = await notFoundEngine.accept({
+      eventTrigger: 'on_whatsapp_image',
+      fields: { 'image.hasImage': 'true', 'image.matched': 'false' },
+    })
+    expect(notFoundRes.next?.nodeId).toBe('reply_no')
+  })
+
+  test('çizgi bazlı Serbest ve Sıkı konuşma modu hem motor hem prompt derleyici hem simülatörde çalışır', async () => {
+    const nodes: FlowNode[] = [
+      { id: 'start', type: 'START', position: { x: 0, y: 0 }, data: { label: 'Karşılama' } },
+      { id: 'f_topic', type: 'FIELD', position: { x: 0, y: 120 }, data: { label: 'Konu', fieldName: 'talep_konusu', description: 'Hangi konuda yardımcı olabilirim?', required: true } },
+      { id: 'f_date', type: 'FIELD', position: { x: 0, y: 240 }, data: { label: 'Tarih', fieldName: 'tarih', fieldType: 'date', description: 'Hangi gün için randevu istersiniz?', required: true } },
+      { id: 'end', type: 'END', position: { x: 0, y: 360 }, data: { label: 'Bitiş', message: 'Görüşmek üzere.' } },
+    ]
+    const edges: FlowEdge[] = [
+      { id: 'e_free', source: 'start', target: 'f_topic', flowMode: 'free' },
+      {
+        id: 'e_strict',
+        source: 'f_topic',
+        target: 'f_date',
+        flowMode: 'strict',
+        strictMessage: 'Önce randevu gününüzü netleştirelim, sonra diğer sorularınızı yanıtlayayım.',
+      },
+      { id: 'e_end', source: 'f_date', target: 'end', flowMode: 'free' },
+    ]
+    const flow: ConversationFlow = {
+      id: 'edge-modes-flow',
+      name: 'Çizgi Modu Akışı',
+      nodes,
+      edges,
+      isActive: true,
+      createdAt: '',
+      updatedAt: '',
+    }
+
+    // 1. Prompt derleyici: serbest geçişte bilgi tabanı serbest, sıkı geçişte özel tutma mesajı eklenir
+    const compiled = flowToPromptText(flow)
+    expect(compiled).toContain('[SERBEST KONUŞMA MODU]')
+    expect(compiled).toContain('[SIKI KONUŞMA MODU]')
+    expect(compiled).toContain('Önce randevu gününüzü netleştirelim, sonra diğer sorularınızı yanıtlayayım.')
+
+    // 2. FlowEngine: ilk adım serbest, ikinci adım sıkı talimatı taşır
+    const engine = FlowEngine.fromMemory(flow)
+    const step1 = await engine.accept({})
+    expect(step1.next?.nodeId).toBe('f_topic')
+    expect(step1.next?.prompt).toContain('[SERBEST KONUŞMA MODU]')
+    expect(step1.next?.prompt).not.toContain('[SIKI KONUŞMA MODU]')
+
+    const step2 = await engine.accept({ fields: { talep_konusu: 'Randevu' } })
+    expect(step2.next?.nodeId).toBe('f_date')
+    expect(step2.next?.prompt).toContain('[SIKI KONUŞMA MODU]')
+    expect(step2.next?.prompt).toContain('Önce randevu gününüzü netleştirelim')
+
+    // 3. FlowSimulator: sıkı geçişte log ve talimat eklenir
+    const sim = await runFlowSimulationStep({
+      nodes,
+      edges,
+      fields: { talep_konusu: 'Randevu' },
+      skipReply: true,
+    })
+    expect(sim.currentNodeId).toBe('f_date')
+    expect(sim.nextInstruction).toContain('[SIKI KONUŞMA MODU]')
+    expect(sim.logs.some(l => l.text.includes('Sıkı Konuşma Geçişi'))).toBe(true)
+  })
 })

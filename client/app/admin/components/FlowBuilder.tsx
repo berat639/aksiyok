@@ -4,19 +4,25 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   ReactFlow,
   Background,
+  BaseEdge,
   Controls,
+  EdgeLabelRenderer,
   addEdge,
+  getBezierPath,
   useNodesState,
   useEdgesState,
   type Node,
   type Edge,
+  type EdgeProps,
+  type EdgeTypes,
   type Connection,
   type NodeTypes,
-   type ReactFlowInstance,
+  type ReactFlowInstance,
   Handle,
   Position,
   MarkerType,
 } from '@xyflow/react'
+import { Check, MessageCircle, Target, X } from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import dagre from '@dagrejs/dagre'
 import { PhoneMaskedInput } from '@/lib/phone-mask'
@@ -25,6 +31,7 @@ import FlowAiChatBox from './flow/FlowAiChatBox'
 import SimulatorVoicePanel from './flow/SimulatorVoicePanel'
 import ConfirmModal from './ConfirmModal'
 import InfoTooltip from './ui/InfoTooltip'
+import AddressDirectionsCard from './knowledge/AddressDirectionsCard'
 import ClinicalDatePicker from './dynamic-tables/ui/ClinicalDatePicker'
 import {
   FIELD_TYPE_META,
@@ -36,6 +43,8 @@ import {
   DYNAMIC_TABLE_ROW_EXISTS_COL_ID,
   VIRTUAL_APPOINTMENT_TABLE,
   VIRTUAL_APPOINTMENT_TABLE_ID,
+  VIRTUAL_WHATSAPP_IMAGE_TABLE,
+  VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
   buildBooleanFieldSet,
   buildDynamicSampleFlow,
   buildDynamicTableExistsKey,
@@ -54,6 +63,7 @@ import {
   inferConditionFieldKind,
   isDynamicTableExistsField,
   isVirtualAppointmentTable,
+  isVirtualWhatsAppImageTable,
   mapDynamicColumnToFlowField,
   rebindLegacyNodesToDynamicTables,
   resolveDynamicColumnMeta,
@@ -176,6 +186,11 @@ interface ActionData extends BaseNodeTransient {
   targetTableId?: string
   targetTableSlug?: string
   targetTableName?: string
+  targetColumnIds?: string[]
+  targetColumnNames?: string[]
+  imageReadHint?: string
+  imageFoundReply?: string
+  imageNotFoundReply?: string
   message?: string
   variableName?: string
   variableValue?: string
@@ -219,21 +234,22 @@ const LEGACY_FIELD_LABELS: Record<string, { label: string; samples?: string[] }>
 const ACTION_LABELS: Record<string, string> = {
   save_appointment_pending: '📝 Randevu Talebi Oluştur (Onay Bekler)',
   randevuOlustur: '📝 Randevu Oluştur',
-  save_patient_note: '🗒️ Hastadan Not Al (Bankoya İlet)',
-  notBirak: '🗒️ Anket / Hasta Notu Kaydet',
+  save_patient_note: '🗒️ Müşteriden Not Al (Yetkiliye İlet)',
+  notBirak: '🗒️ Anket / Müşteri Notu Kaydet',
   set_variable: `🔧 ${actionLabel('set_variable')}`,
   send_sms: `💬 ${actionLabel('send_sms')}`,
   wait_reprompt: `⏳ ${actionLabel('wait_reprompt')}`,
   wait: `⏳ ${actionLabel('wait_reprompt')}`,
   switch_prompt: `🔄 ${actionLabel('switch_prompt')}`,
-  end_call: '👋 Bilgi Ver ve Görüşmeyi Bitir',
-  transfer_call: '📞 Aramayı Yetkiliye Aktar',
+  end_call: '📴 Bilgi Ver ve Telefon Hattını Kapat',
+  transfer_call: '📞 Santrale / Dahiliye Aktar',
   transfer: '📞 Canlı Desteğe Aktar',
-  send_web_location: 'Konum bilgisi gönder',
-  send_whatsapp_location: 'Konum bilgisi gönder',
-  send_wa_location: '📍 WhatsApp’tan Konum Gönder',
+  send_web_location: '📍 Konum Bilgisi Gönder (Onaylı WhatsApp)',
+  send_whatsapp_location: '📍 Konum Bilgisi Gönder (Harita Pimi)',
+  send_wa_location: '📍 Arayan Numaraya WhatsApp Konum Gönder',
   send_wa_message: '📱 WhatsApp Mesajı Gönder',
-  save_record: '💾 Veritabanına Kaydet',
+  lookup_whatsapp_image: '📷 Görselden Oku ve Tabloda Ara',
+  save_record: '💾 Veri Tablosuna Kaydet',
 }
 
 /** Eski akışlardan kalan, artık desteklenmeyen dış bağlantı adımı. */
@@ -242,7 +258,7 @@ const LEGACY_WEBHOOK_MESSAGE = 'Bu adım artık desteklenmiyor, silin.'
 // ── Client-Side Validation & Prompt Builder ───────────────────────────────────
 const EXECUTABLE_ACTIONS = new Set([
   'save_appointment_pending', 'randevuOlustur', 'save_patient_note', 'notBirak',
-  'transfer_call', 'transfer', 'end_call', 'send_wa_message', 'send_wa_location', 'send_whatsapp_location', 'send_web_location', 'save_record',
+  'transfer_call', 'transfer', 'end_call', 'send_wa_message', 'send_wa_location', 'send_whatsapp_location', 'send_web_location', 'lookup_whatsapp_image', 'save_record',
   'set_variable', 'send_sms', 'wait_reprompt', 'wait', 'switch_prompt',
 ])
 
@@ -315,13 +331,56 @@ function validateFlowClient(nodes: Node[], edges: Edge[]): FlowIssue[] {
         issues.push({ nodeId: node.id, level: 'error', message: LEGACY_WEBHOOK_MESSAGE })
       } else if (!d.action || !EXECUTABLE_ACTIONS.has(String(d.action))) {
         issues.push({ nodeId: node.id, level: 'error', message: 'Bu işlem için geçerli bir işlem tipi seçin.' })
+      } else if (d.action === 'save_appointment_pending' || d.action === 'randevuOlustur') {
+        const fieldNodes = nodes.filter(n => n.type === 'fieldNode')
+        const hasDate = fieldNodes.some(n => {
+          const fd = (n.data || {}) as Record<string, any>
+          const fn = String(fd.fieldName || '').trim().toLowerCase()
+          return fn === 'tarih' || fd.fieldType === 'date' || fd.sourceColumnId === '__appt_date__'
+        })
+        const hasTime = fieldNodes.some(n => {
+          const fd = (n.data || {}) as Record<string, any>
+          const fn = String(fd.fieldName || '').trim().toLowerCase()
+          return fn === 'saat' || fd.fieldType === 'time' || fd.sourceColumnId === '__appt_time__'
+        })
+        if (!hasDate && !hasTime) {
+          issues.push({
+            nodeId: node.id,
+            level: 'warning',
+            message: 'Randevu oluşturmadan önce Tarih ve Saat soran bir Bilgi Al adımı eklemeniz önerilir.',
+          })
+        } else if (!hasDate) {
+          issues.push({
+            nodeId: node.id,
+            level: 'warning',
+            message: 'Randevu oluşturmadan önce Tarih soran bir Bilgi Al adımı eklemeniz önerilir.',
+          })
+        } else if (!hasTime) {
+          issues.push({
+            nodeId: node.id,
+            level: 'warning',
+            message: 'Randevu oluşturmadan önce Saat soran bir Bilgi Al adımı eklemeniz önerilir.',
+          })
+        }
       }
     }
   }
 
   if (starts.length === 1) {
+    const isGlobalTriggerNode = (node: Node) => {
+      const d = (node.data || {}) as Record<string, any>
+      return (
+        node.type === 'actionNode' &&
+        Boolean(
+          isStandaloneLocationAction(d.action) ||
+            d.action === 'lookup_whatsapp_image' ||
+            d.triggerKeywords ||
+            d.eventTrigger,
+        )
+      )
+    }
     const reached = new Set<string>()
-    const stack = [starts[0].id]
+    const stack = [starts[0].id, ...nodes.filter(isGlobalTriggerNode).map(n => n.id)]
     while (stack.length) {
       const id = stack.pop()!
       if (reached.has(id)) continue
@@ -329,8 +388,7 @@ function validateFlowClient(nodes: Node[], edges: Edge[]): FlowIssue[] {
       for (const edge of outgoing.get(id) || []) stack.push(edge.target)
     }
     for (const node of nodes) {
-      const d = (node.data || {}) as Record<string, any>
-      if (!(node.type === 'actionNode' && (isStandaloneLocationAction(d.action) || d.triggerKeywords || d.eventTrigger)) && !reached.has(node.id)) {
+      if (!isGlobalTriggerNode(node) && !reached.has(node.id)) {
         issues.push({ nodeId: node.id, level: 'warning', message: 'Bu adım karşılama adımından sonra hiçbir yola bağlı değil.' })
       }
     }
@@ -339,173 +397,241 @@ function validateFlowClient(nodes: Node[], edges: Edge[]): FlowIssue[] {
   return issues
 }
 
-function buildPromptPreview(nodes: Node[], edges: Edge[], fieldLabelMap: Record<string, string> = {}): string {
-  if (nodes.length === 0) return 'Akışta henüz düğüm bulunmuyor.'
-  const lines: string[] = [
-    'KONUŞMA AKIŞI VE TALİMATLARI:',
-    '⚠️ SIRA VE BEKLEME KURALI: Her adımda yalnızca TEK BİR soru sor. Her sorudan sonra DUR ve müşterinin konuşmasını/cevabını bekle; müşteri yanıt vermeden KESİNLİKLE bir sonraki adıma geçme.',
-    '⚡ HIZLI GEÇİŞ VE TEKRARSIZ SORU KURALI (SUNUM & CANLI GÖRÜŞME OPTİMİZASYONU): Müşteri konuşmasında aşağıdaki adımlardaki bilgilerden birini veya birkaçını (ör. işlem/şikayet, gün/tarih, saat, ad-soyad veya telefon) ZATEN söylediyse o adımı KESİNLİKLE tekrar sorma; bilinen adımları atlayıp yalnızca eksik kalan ilk bilgiyi sor. "tarih" ve "saat" peş peşe geliyorsa ve ikisi de bilinmiyorsa ayrı ayrı sormak yerine tek cümlede ("Hangi gün ve saat için randevu oluşturmamı istersiniz?") birlikte sor.',
-    '',
-  ]
-  const nodeMap = new Map(nodes.map(n => [n.id, n]))
-  const edgeMap = new Map<string, Edge[]>()
-  for (const e of edges) {
-    const list = edgeMap.get(e.source) || []
-    list.push(e)
-    edgeMap.set(e.source, list)
-  }
+// ── Edge Enricher & Custom Transition Edge (Serbest / Sıkı) ──────────────────
+type FlowEdgeMode = 'free' | 'strict'
 
-  const startNode = nodes.find(n => n.type === 'startNode')
-  if (!startNode) return 'Karşılama (Başlangıç) adımı bulunamadı.'
-
-  let step = 1
-
-  function traverse(nodeId: string, indent: number, pathVisited: Set<string> = new Set()) {
-    if (step > 80) return
-    const node = nodeMap.get(nodeId)
-    if (!node) return
-    const d = (node.data || {}) as Record<string, any>
-    const prefix = '  '.repeat(indent)
-
-    if (pathVisited.has(nodeId)) {
-      lines.push(`${prefix}${step}. Döngü: "${d.label || fieldLabelMap[d.fieldName] || d.fieldName || nodeId}" adımına geri dön ve müşterinin konuşmasını bekle.`)
-      step++
-      return
-    }
-    const nextPath = new Set(pathVisited)
-    nextPath.add(nodeId)
-
-    switch (node.type) {
-      case 'startNode':
-        lines.push(`${prefix}${step}. Karşılama mesajını söyleyerek söze başla.`)
-        lines.push(`${prefix}   ↳ Müşterinin konuşmasını bekle ve ne söylediğini dinle.`)
-        step++
-        break
-      case 'fieldNode': {
-        const readableName =
-          d.sourceTableName && d.sourceColumnName
-            ? `${d.sourceTableName} · ${d.sourceColumnName}`
-            : fieldLabelMap[d.fieldName] || d.label || d.fieldName || 'alan'
-        lines.push(`${prefix}${step}. "${readableName}" bilgisini sor${d.required ? ' (zorunlu)' : ''}: "${d.description || ''}"`)
-        lines.push(`${prefix}   ↳ Müşterinin konuşmasını ve cevabını bekle; cevap almadan sıradaki adıma geçme.`)
-        step++
-        break
-      }
-      case 'conditionNode': {
-        const field = d.conditionField || ''
-        const val = d.conditionValue || ''
-        if (field === 'user_intent' || d.operator === 'intent') {
-          lines.push(`${prefix}${step}. KOŞUL (KULLANICI NİYETİ): Kullanıcının ifadesi "${val}" niyetini taşıyorsa:`)
-        } else {
-          lines.push(`${prefix}${step}. KOŞUL: ${describeCondition(d, fieldLabelMap)} ise:`)
-        }
-        step++
-        const nextEdges = edgeMap.get(nodeId) || []
-        const trueEdge = nextEdges.find(e => e.sourceHandle === 'true')
-        const falseEdge = nextEdges.find(e => e.sourceHandle === 'false')
-        if (trueEdge) {
-          lines.push(`${prefix}  - Evet (Yeşil Yol):`)
-          traverse(trueEdge.target, indent + 2, nextPath)
-        }
-        if (falseEdge) {
-          lines.push(`${prefix}  - Hayır (Kırmızı Yol):`)
-          traverse(falseEdge.target, indent + 2, nextPath)
-        }
-        return
-      }
-      case 'actionNode': {
-        const act = d.action
-        if (act === 'transfer_call') {
-          lines.push(`${prefix}${step}. ARAMAYI AKTAR: Hedef "${d.transferNumber || 'resepsiyon'}" (${d.requireConfirmation !== false ? 'Önce onay iste ve müşterinin cevabını bekle' : 'Doğrudan aktar'}).`)
-        } else if (act === 'send_web_location') {
-          lines.push('Konumu WhatsApp ile göndermek için müşterinin açık gönderim isteğini, alıcı numarasını ve onayını bekle.')
-        } else if (act === 'send_whatsapp_location') {
-          lines.push('Müşteri konum veya yol tarifi istediğinde kayıtlı konum pimini ve Tam Adres Tarifi bilgisini WhatsApp sohbetine gönder.')
-        } else if (act === 'send_wa_location') {
-          lines.push(`${prefix}${step}. WHATSAPP KONUM GÖNDER: whatsappKonumGonder aracını çağır.`)
-        } else if (act === 'send_wa_message') {
-          lines.push(`${prefix}${step}. WHATSAPP MESAJI GÖNDER: "${d.message || ''}"`)
-        } else if (act === 'save_patient_note' || act === 'notBirak') {
-          lines.push(`${prefix}${step}. MÜŞTERİDEN NOT AL: hastaNotKaydet aracını çağırarak notu kaydet.`)
-        } else if (act === 'save_record') {
-          lines.push(`${prefix}${step}. VERİ TABLOSUNA KAYDET: Toplanan tablo bilgilerini${d.targetTableName ? ` "${d.targetTableName}" tablosuna` : ' ilgili dinamik veri tablosuna'} kaydet.`)
-        } else if (act === 'end_call') {
-          lines.push(`${prefix}${step}. BİLGİ VER VE BİTİR: ${d.message ? `"${d.message}" diyerek ` : ''}cagriySonlandir aracını çağır.`)
-        } else if (act === 'wait_reprompt' || act === 'wait') {
-          lines.push(`${prefix}${step}. BEKLE / YENİDEN SOR: "${d.message || 'Sizi dinliyorum, nasıl yardımcı olabilirim?'}"`)
-          lines.push(`${prefix}   ↳ Müşterinin konuşmasını ve cevabını bekle.`)
-        } else if (act === 'webhook') {
-          break
-        } else {
-          lines.push(`${prefix}${step}. RANDEVU OLUŞTUR: Toplanan bilgilerle randevuOlustur aracını çağır.`)
-        }
-        step++
-        break
-      }
-      case 'endNode':
-        lines.push(`${prefix}${step}. ${d.message ? `"${d.message}" diyerek görüşmeyi` : 'Görüşmeyi'} nazikçe tamamla ve veda et.`)
-        step++
-        return
-    }
-
-    for (const e of edgeMap.get(nodeId) || []) {
-      traverse(e.target, indent, nextPath)
-    }
-  }
-
-  traverse(startNode.id, 0)
-
-  if (nodes.some(n => n.type === 'actionNode' && n.data.action === 'send_web_location')) {
-    lines.push('Müşteri yalnızca adres sorarsa adresi söyle. WhatsApp ile konum gönderimini açıkça isterse alıcı numarasını ve gönderim onayını al.')
-  }
-  if (nodes.some(n => n.type === 'actionNode' && n.data.action === 'send_whatsapp_location')) {
-    lines.push('Müşteri konum veya yol tarifi istediğinde birden fazla şube varsa şubeyi netleştirip whatsappKonumGonder ile konum pimini ve adres tarifini gönder.')
-  }
-  const globalActions = nodes.filter(n => n.type === 'actionNode' && (n.data as any)?.triggerKeywords)
-  if (globalActions.length > 0) {
-    lines.push('\n⚡ GLOBAL TETİKLEYİCİLER (Görüşmenin herhangi bir anında geçerlidir):')
-    for (const n of globalActions) {
-      const d = n.data as ActionData
-      lines.push(`- Müşteri "${d.triggerKeywords}" ifadelerinden birini söylerse → ${ACTION_LABELS[d.action] || d.action}`)
-    }
-  }
-
-  return lines.join('\n')
+function readEdgeFlowMode(edge: Edge): FlowEdgeMode {
+  const raw = (edge.data as any)?.flowMode ?? (edge as any).flowMode
+  return raw === 'strict' ? 'strict' : 'free'
 }
 
-// ── Edge Enricher (Auto-style & label Condition branches) ─────────────────────
-function decorateEdges(rawEdges: Edge[], nodes: Node[], activeSimEdgeIds?: Set<string>): Edge[] {
+function readEdgeStrictMessage(edge: Edge): string {
+  return String((edge.data as any)?.strictMessage ?? (edge as any).strictMessage ?? '')
+}
+
+function serializeEdgesForServer(edges: Edge[]) {
+  return edges.map(e => {
+    const mode = readEdgeFlowMode(e)
+    const strictMsg = readEdgeStrictMessage(e).trim()
+    const condLabel = e.sourceHandle === 'true' ? 'Evet' : e.sourceHandle === 'false' ? 'Hayır' : undefined
+    return {
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
+      ...(condLabel ? { label: condLabel } : typeof e.label === 'string' && e.label ? { label: e.label } : {}),
+      ...(mode === 'strict' ? { flowMode: 'strict' as const } : {}),
+      ...(mode === 'strict' && strictMsg ? { strictMessage: strictMsg } : {}),
+    }
+  })
+}
+
+function FlowTransitionEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  markerEnd,
+  selected,
+  data,
+}: EdgeProps) {
+  const [edgePath, labelX, labelY] = getBezierPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+  })
+
+  const d = (data || {}) as {
+    flowMode?: FlowEdgeMode
+    isCondition?: boolean
+    branch?: 'true' | 'false'
+    isSimActive?: boolean
+    onSelectEdge?: (edgeId: string) => void
+  }
+
+  const isStrict = d.flowMode === 'strict'
+  const isCondition = Boolean(d.isCondition)
+  const isTrue = isCondition && d.branch === 'true'
+  const isFalse = isCondition && d.branch === 'false'
+  const isSimActive = Boolean(d.isSimActive)
+
+  const strokeColor = isSimActive || selected
+    ? '#2563eb'
+    : isTrue
+    ? '#16a34a'
+    : isFalse
+    ? '#dc2626'
+    : isStrict
+    ? '#2563eb'
+    : '#64748b'
+
+  const edgeStyle: React.CSSProperties = {
+    stroke: strokeColor,
+    strokeWidth: isStrict ? (selected || isSimActive ? 4.2 : 3.4) : (selected || isSimActive ? 2.8 : 2),
+    ...(isStrict ? {} : { strokeDasharray: '6 5' }),
+  }
+
+  // Rozet renkleri: 100% opak, çift tema uyumlu, koyu renkli rozetlerde saf #ffffff metin/ikon
+  let badgeBg = 'var(--card-bg)'
+  let badgeBorder = selected ? '1.5px solid #2563eb' : '1px solid var(--input-border)'
+  let badgeColor = 'var(--foreground-2)'
+  let badgeShadow = selected ? '0 0 0 3px rgba(37,99,235,0.22), var(--pc-clay-btn)' : 'var(--pc-clay-btn)'
+  let isSolidColored = false
+
+  if (isTrue) {
+    if (isStrict) {
+      badgeBg = '#16a34a'
+      badgeBorder = selected ? '1.5px solid #2563eb' : '1.5px solid #15803d'
+      badgeColor = '#ffffff'
+      badgeShadow = selected ? '0 0 0 3px rgba(37,99,235,0.26), var(--pc-clay-primary)' : 'var(--pc-clay-primary)'
+      isSolidColored = true
+    } else {
+      badgeBg = 'var(--flow-success-bg)'
+      badgeBorder = selected ? '1.5px solid #2563eb' : '1px solid #16a34a'
+      badgeColor = '#15803d'
+    }
+  } else if (isFalse) {
+    if (isStrict) {
+      badgeBg = '#dc2626'
+      badgeBorder = selected ? '1.5px solid #2563eb' : '1.5px solid #b91c1c'
+      badgeColor = '#ffffff'
+      badgeShadow = selected ? '0 0 0 3px rgba(37,99,235,0.26), var(--pc-clay-primary)' : 'var(--pc-clay-primary)'
+      isSolidColored = true
+    } else {
+      badgeBg = 'var(--flow-danger-bg)'
+      badgeBorder = selected ? '1.5px solid #2563eb' : '1px solid #dc2626'
+      badgeColor = '#dc2626'
+    }
+  } else if (isStrict) {
+    badgeBg = 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)'
+    badgeBorder = '1.5px solid #1d4ed8'
+    badgeColor = '#ffffff'
+    badgeShadow = selected ? '0 0 0 3px rgba(37,99,235,0.28), var(--pc-clay-primary)' : 'var(--pc-clay-primary)'
+    isSolidColored = true
+  }
+
+  return (
+    <>
+      <BaseEdge id={id} path={edgePath} markerEnd={markerEnd} style={edgeStyle} interactionWidth={22} />
+      <EdgeLabelRenderer>
+        <div
+          style={{
+            position: 'absolute',
+            transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
+            pointerEvents: 'all',
+            zIndex: selected ? 25 : 15,
+          }}
+          className="nodrag nopan"
+        >
+          <button
+            type="button"
+            title={isStrict ? 'Sıkı Konuşma Modu (düzenlemek için tıklayın)' : 'Serbest Konuşma Modu (düzenlemek için tıklayın)'}
+            onClick={e => {
+              e.stopPropagation()
+              d.onSelectEdge?.(id)
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '3px 8px',
+              borderRadius: 999,
+              background: badgeBg,
+              border: badgeBorder,
+              color: badgeColor,
+              boxShadow: badgeShadow,
+              fontSize: 10,
+              fontWeight: 700,
+              lineHeight: 1.1,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {isTrue && (
+              <>
+                <Check size={11} strokeWidth={2.6} style={{ color: isSolidColored ? '#ffffff' : badgeColor }} />
+                <span style={{ color: isSolidColored ? '#ffffff' : badgeColor }}>Evet</span>
+                <span style={{ color: isSolidColored ? '#ffffff' : badgeColor, opacity: 0.6 }}>·</span>
+              </>
+            )}
+            {isFalse && (
+              <>
+                <X size={11} strokeWidth={2.6} style={{ color: isSolidColored ? '#ffffff' : badgeColor }} />
+                <span style={{ color: isSolidColored ? '#ffffff' : badgeColor }}>Hayır</span>
+                <span style={{ color: isSolidColored ? '#ffffff' : badgeColor, opacity: 0.6 }}>·</span>
+              </>
+            )}
+            {isStrict ? (
+              <>
+                <Target size={11} strokeWidth={2.4} style={{ color: '#ffffff' }} />
+                <span style={{ color: '#ffffff' }}>Sıkı</span>
+              </>
+            ) : (
+              <>
+                <MessageCircle size={11} strokeWidth={2.2} style={{ color: badgeColor }} />
+                <span style={{ color: badgeColor }}>Serbest</span>
+              </>
+            )}
+          </button>
+        </div>
+      </EdgeLabelRenderer>
+    </>
+  )
+}
+
+const edgeTypes: EdgeTypes = {
+  flowEdge: FlowTransitionEdge,
+}
+
+function decorateEdges(
+  rawEdges: Edge[],
+  nodes: Node[],
+  activeSimEdgeIds?: Set<string>,
+  onSelectEdge?: (edgeId: string) => void,
+  selectedEdgeId?: string | null,
+): Edge[] {
   const nodeMap = new Map(nodes.map(n => [n.id, n]))
   return rawEdges.map(edge => {
     const sourceNode = nodeMap.get(edge.source)
-    const isSimActive = activeSimEdgeIds?.has(edge.id)
-    if (sourceNode?.type === 'conditionNode') {
-      const isTrue = edge.sourceHandle === 'true'
-      const isFalse = edge.sourceHandle === 'false'
-      const branchColor = isTrue ? '#16a34a' : isFalse ? '#dc2626' : '#64748b'
-      const defaultLabel = isTrue ? 'Evet' : isFalse ? 'Hayır' : edge.label
-      return {
-        ...edge,
-        label: edge.label ?? defaultLabel,
-        animated: Boolean(isSimActive),
-        style: {
-          ...edge.style,
-          stroke: isSimActive ? '#2563eb' : branchColor,
-          strokeWidth: isSimActive ? 3.2 : 2.2,
-        },
-        labelStyle: { fill: isTrue ? '#15803d' : isFalse ? '#b91c1c' : 'var(--foreground)', fontWeight: 700, fontSize: 10 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: isSimActive ? '#2563eb' : branchColor },
-      }
-    }
+    const isSimActive = Boolean(activeSimEdgeIds?.has(edge.id))
+    const isSelected = Boolean(selectedEdgeId && selectedEdgeId === edge.id)
+    const flowMode = readEdgeFlowMode(edge)
+    const strictMessage = readEdgeStrictMessage(edge)
+    const isCondition = sourceNode?.type === 'conditionNode'
+    const isTrue = isCondition && edge.sourceHandle === 'true'
+    const isFalse = isCondition && edge.sourceHandle === 'false'
+    const strokeColor = isSimActive || isSelected
+      ? '#2563eb'
+      : isTrue
+      ? '#16a34a'
+      : isFalse
+      ? '#dc2626'
+      : flowMode === 'strict'
+      ? '#2563eb'
+      : '#64748b'
+
     return {
       ...edge,
-      animated: Boolean(isSimActive),
-      style: {
-        ...edge.style,
-        stroke: isSimActive ? '#2563eb' : '#64748b',
-        strokeWidth: isSimActive ? 3.2 : 2,
+      type: 'flowEdge',
+      label: undefined,
+      selected: isSelected,
+      animated: isSimActive,
+      data: {
+        ...(edge.data || {}),
+        flowMode,
+        strictMessage,
+        isCondition,
+        branch: isTrue ? 'true' : isFalse ? 'false' : undefined,
+        isSimActive,
+        ...(onSelectEdge ? { onSelectEdge } : { onSelectEdge: undefined }),
       },
-      markerEnd: { type: MarkerType.ArrowClosed, color: isSimActive ? '#2563eb' : '#64748b' },
+      markerEnd: { type: MarkerType.ArrowClosed, color: strokeColor },
     }
   })
 }
@@ -721,7 +847,7 @@ function StartNode({ id, data, selected }: { id: string; data: StartData; select
       }}
     >
       <NodeQuickActions id={id} selected={selected} issue={data._issue} simStatus={data._simStatus} />
-      <NodeInfoBadge nodeId={id} summary={data._summary} explain={data._explain} />
+      <NodeInfoBadge nodeId={id} summary={data._summary} />
       <span style={{ color: '#ffffff' }}>▶ {data.label || 'Karşılama Mesajı'}</span>
       <Handle
         type="source"
@@ -795,7 +921,7 @@ function FieldNode({ id, data, selected }: { id: string; data: FieldData; select
         onDuplicate={data._onDuplicate}
         onDelete={data._onDelete}
       />
-      <NodeInfoBadge nodeId={id} summary={data._summary} explain={data._explain} />
+      <NodeInfoBadge nodeId={id} summary={data._summary} />
       <Handle
         type="target"
         position={Position.Top}
@@ -860,7 +986,15 @@ function FieldNode({ id, data, selected }: { id: string; data: FieldData; select
 }
 
 // ── Koşul Kuralları Editörü (ve / veya bağlaç çipli + Dinamik Veri Tabloları) ──
-const BOOLEAN_CONDITION_FIELDS = new Set(['kayitli', 'caller.isKnownPatient', 'caller.isVip', 'caller.hasUpcomingAppointment', 'clinic.isOpen'])
+const BOOLEAN_CONDITION_FIELDS = new Set([
+  'kayitli',
+  'caller.isKnownPatient',
+  'caller.isVip',
+  'caller.hasUpcomingAppointment',
+  'clinic.isOpen',
+  'image.matched',
+  'image.readable',
+])
 const EXTRA_OPERATORS: Array<{ value: string; label: string }> = [
   { value: 'contains', label: 'şu ifadeyi içeriyorsa' },
   { value: 'notContains', label: 'şu ifadeyi içermiyorsa' },
@@ -968,6 +1102,7 @@ function ConditionRulesEditor({
   relationTitlesByTableId = {},
   fieldLabelMap = {},
   booleanFieldSet = BOOLEAN_CONDITION_FIELDS,
+  direction,
 }: {
   data: ConditionData
   update: (u: Record<string, any>) => void
@@ -1060,7 +1195,9 @@ function ConditionRulesEditor({
       dynamicColumnAllowMultiple: Boolean(col.config?.allowMultiple),
       booleanFields: booleanFieldSet,
     })
-    const allowedOps = getOperatorsForFieldKind(nextKind, allOperators, undefined, { hasTableContext: true }).map(o => o.value)
+    const allowedOps = getOperatorsForFieldKind(nextKind, allOperators, undefined, {
+      hasTableContext: !isVirtualWhatsAppImageTable(table.id),
+    }).map(o => o.value)
     let nextOp = prevRule.operator === 'intent' ? getDefaultOperatorForFieldKind(nextKind) : (prevRule.operator || getDefaultOperatorForFieldKind(nextKind))
     if (!allowedOps.includes(nextOp)) {
       nextOp = getDefaultOperatorForFieldKind(nextKind)
@@ -1105,7 +1242,7 @@ function ConditionRulesEditor({
   }
 
   const resolveRuleTitle = (r: ConditionRule): string => {
-    if (r.field === 'user_intent') return 'Hastanın isteği'
+    if (r.field === 'user_intent') return 'Müşterinin isteği'
     if (isDynamicTableExistsField(r.field, r.sourceColumnId) && r.sourceTableName) {
       return formatDynamicTableExistsLabel(r.sourceTableName)
     }
@@ -1155,7 +1292,11 @@ function ConditionRulesEditor({
   )
 
   const renderField = (r: ConditionRule, i: number) => {
-    const selectableTables = getSelectableFlowTables(dynamicTables, true)
+    const includeImgTable =
+      direction === 'whatsapp' ||
+      r.sourceTableId === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID ||
+      String(r.field || '').startsWith('image.')
+    const selectableTables = getSelectableFlowTables(dynamicTables, true, includeImgTable)
     const isTableExistsRule = isDynamicTableExistsField(r.field, r.sourceColumnId)
     const resolvedMeta = isTableExistsRule
       ? null
@@ -1183,12 +1324,14 @@ function ConditionRulesEditor({
         ? r.sourceColumnId || ''
         : ''
     const isVirtualApptTable = isVirtualAppointmentTable(activeTable?.id)
+    const isVirtualImgTable = isVirtualWhatsAppImageTable(activeTable?.id)
     const activeColumnDef =
       activeColumnId && activeColumnId !== DYNAMIC_TABLE_ROW_EXISTS_COL_ID
         ? activeTable?.columns?.find(c => c.id === activeColumnId)
         : undefined
     const canColumnLookupChip = Boolean(
       !isVirtualApptTable &&
+        !isVirtualImgTable &&
         activeColumnDef &&
         ['text', 'phone', 'email', 'select', 'relation', 'status', 'user'].includes(activeColumnDef.fieldType) &&
         !(activeColumnDef.fieldType === 'relation' && activeColumnDef.config?.allowMultiple),
@@ -1230,6 +1373,14 @@ function ConditionRulesEditor({
               setTableDraftByRule(prev => ({ ...prev, [i]: nextTableId }))
               const nextTable = findSelectableFlowTable(nextTableId, dynamicTables)
               if (!nextTable) return
+              if (isVirtualWhatsAppImageTable(nextTable.id)) {
+                const firstCol = nextTable.columns?.[0]
+                if (firstCol) {
+                  const built = buildRuleFromDynamicColumn(nextTable, firstCol.id, r)
+                  if (built) patch(i, built)
+                }
+                return
+              }
               const hasColumns = (nextTable.columns?.length || 0) > 0
               if (
                 !hasColumns ||
@@ -1256,6 +1407,11 @@ function ConditionRulesEditor({
                 ))}
               </optgroup>
             )}
+            {(includeImgTable || isVirtualImgTable) && (
+              <optgroup label="Görsel Okuma">
+                <option value={VIRTUAL_WHATSAPP_IMAGE_TABLE_ID}>📷 Görsel Okuma Sonucu</option>
+              </optgroup>
+            )}
             <optgroup label="Randevu Takvimi">
               <option value={VIRTUAL_APPOINTMENT_TABLE_ID}>📅 Randevu Takvimi</option>
             </optgroup>
@@ -1264,9 +1420,9 @@ function ConditionRulesEditor({
 
         <div>
           <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 3 }}>
-            Tablo Sütunu (Kontrol Edilecek Alan)
+            {isVirtualImgTable ? 'Görsel Okuma Çıktısı (Kontrol Edilecek Alan)' : 'Tablo Sütunu (Kontrol Edilecek Alan)'}
           </label>
-          {(activeTable?.columns?.length || 0) === 0 && !isVirtualApptTable ? (
+          {(activeTable?.columns?.length || 0) === 0 && !isVirtualApptTable && !isVirtualImgTable ? (
             <div style={{ padding: '7px 10px', borderRadius: 8, background: 'var(--card-bg)', border: '1px solid var(--input-border)', fontSize: 11, color: 'var(--foreground-3)' }}>
               Bu tabloda henüz sütun tanımlanmamış.
             </div>
@@ -1282,15 +1438,17 @@ function ConditionRulesEditor({
                 }}
                 style={inputStyle}
               >
-                <option value="">Sütun seçin…</option>
-                <optgroup label="Tablo Varlık Kontrolü">
-                  <option value={DYNAMIC_TABLE_ROW_EXISTS_COL_ID}>
-                    {isVirtualApptTable
-                      ? '📅 Yaklaşan randevusu var mı? (Evet / Hayır)'
-                      : '👤 Bu tabloda kayıtlı mı? (Evet / Hayır)'}
-                  </option>
-                </optgroup>
-                <optgroup label="Tablo Sütunları">
+                <option value="">{isVirtualImgTable ? 'Görsel sonucu seçin…' : 'Sütun seçin…'}</option>
+                {!isVirtualImgTable && (
+                  <optgroup label="Tablo Varlık Kontrolü">
+                    <option value={DYNAMIC_TABLE_ROW_EXISTS_COL_ID}>
+                      {isVirtualApptTable
+                        ? '📅 Yaklaşan randevusu var mı? (Evet / Hayır)'
+                        : '👤 Bu tabloda kayıtlı mı? (Evet / Hayır)'}
+                    </option>
+                  </optgroup>
+                )}
+                <optgroup label={isVirtualImgTable ? 'Görsel Okuma Sonuçları' : 'Tablo Sütunları'}>
                   {(activeTable?.columns || []).map(col => (
                     <option key={col.id} value={col.id}>
                       {col.name} ({FIELD_TYPE_META[col.fieldType]?.label || 'Alan'})
@@ -1298,7 +1456,7 @@ function ConditionRulesEditor({
                   ))}
                 </optgroup>
               </select>
-              {activeTable && (
+              {activeTable && !isVirtualImgTable && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                   <button
                     type="button"
@@ -1352,7 +1510,11 @@ function ConditionRulesEditor({
   }
 
   const getRuleResolvedKindAndOps = (r: ConditionRule, _i: number) => {
-    const selectableTables = getSelectableFlowTables(dynamicTables, true)
+    const includeImg =
+      direction === 'whatsapp' ||
+      r.sourceTableId === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID ||
+      String(r.field || '').startsWith('image.')
+    const selectableTables = getSelectableFlowTables(dynamicTables, true, includeImg)
     const isTableExists = isDynamicTableExistsField(r.field, r.sourceColumnId)
     const resolvedMeta = isTableExists
       ? null
@@ -1366,7 +1528,10 @@ function ConditionRulesEditor({
       canvasFieldNode: canvasNode,
       booleanFields: booleanFieldSet,
     })
-    const ruleOperators = getOperatorsForFieldKind(kind, allOperators, r.operator, { hasTableContext: true })
+    const isVirtualImg =
+      isVirtualWhatsAppImageTable(resolvedMeta?.table.id || r.sourceTableId) ||
+      String(r.field || '').startsWith('image.')
+    const ruleOperators = getOperatorsForFieldKind(kind, allOperators, r.operator, { hasTableContext: !isVirtualImg })
     const effectiveOp =
       ruleOperators.some(o => o.value === r.operator) || r.operator === 'regex'
         ? r.operator
@@ -1675,6 +1840,38 @@ function ConditionRulesEditor({
       )
     }
 
+    if (r.field === 'image.matchedTable' && dynamicTables.length > 0) {
+      const tableNames = dynamicTables.map(t => t.name)
+      if (effectiveOp === 'in') {
+        return (
+          <ChipListInput
+            value={r.value || ''}
+            onChange={v => patch(i, { value: v })}
+            style={inputStyle}
+            presetOptions={tableNames}
+          />
+        )
+      }
+      if (effectiveOp === 'equals' || effectiveOp === 'notEquals') {
+        const currentVal = String(r.value ?? '')
+        const hasCustomVal = currentVal.length > 0 && !tableNames.includes(currentVal)
+        return (
+          <select
+            aria-label="Eşleşen veri tablosu"
+            value={currentVal}
+            onChange={e => patch(i, { value: e.target.value })}
+            style={inputStyle}
+          >
+            <option value="">Veri tablosu seçin…</option>
+            {tableNames.map(name => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+            {hasCustomVal && <option value={currentVal}>{currentVal}</option>}
+          </select>
+        )
+      }
+    }
+
     if (effectiveOp === 'in') {
       return (
         <ChipListInput
@@ -1872,7 +2069,7 @@ function ConditionRulesEditor({
         type="button"
         onClick={() => {
           const newIndex = rules.length
-          const selectableTables = getSelectableFlowTables(dynamicTables, true)
+          const selectableTables = getSelectableFlowTables(dynamicTables, true, direction === 'whatsapp')
           const prevRule = rules[rules.length - 1]
           const targetTable =
             findSelectableFlowTable(prevRule?.sourceTableId || tableDraftByRule[rules.length - 1], dynamicTables) ||
@@ -1881,7 +2078,9 @@ function ConditionRulesEditor({
             VIRTUAL_APPOINTMENT_TABLE
           setTableDraftByRule(prev => ({ ...prev, [newIndex]: targetTable.id }))
           const usedCols = new Set(rules.map(x => x.sourceColumnId).filter(Boolean))
-          const nextCol = targetTable.columns?.find(c => !usedCols.has(c.id))
+          const nextCol =
+            targetTable.columns?.find(c => !usedCols.has(c.id)) ||
+            (isVirtualWhatsAppImageTable(targetTable.id) ? targetTable.columns?.[0] : undefined)
           if (nextCol) {
             const built = buildRuleFromDynamicColumn(targetTable, nextCol.id, { field: '', operator: 'equals', value: '' })
             if (built) {
@@ -2426,7 +2625,7 @@ function ConditionNode({ id, data, selected }: { id: string; data: ConditionData
         onDuplicate={data._onDuplicate}
         onDelete={data._onDelete}
       />
-      <NodeInfoBadge nodeId={id} summary={data._summary} explain={data._explain} />
+      <NodeInfoBadge nodeId={id} summary={data._summary} />
       <Handle
         type="target"
         position={Position.Top}
@@ -2541,7 +2740,7 @@ function ActionNode({ id, data, selected }: { id: string; data: ActionData; sele
         onDuplicate={data._onDuplicate}
         onDelete={data._onDelete}
       />
-      <NodeInfoBadge nodeId={id} summary={data._summary} explain={data._explain} />
+      <NodeInfoBadge nodeId={id} summary={data._summary} />
       {!isStandaloneLocationAction(data.action) && <Handle
         type="target"
         position={Position.Top}
@@ -2572,6 +2771,33 @@ function ActionNode({ id, data, selected }: { id: string; data: ActionData; sele
       {data.action === 'save_record' && data.targetTableName && (
         <div style={{ marginTop: 5, fontSize: 10, color: 'var(--foreground)', background: 'var(--card-bg)', padding: '3px 8px', borderRadius: 6, border: '1px solid var(--input-border)' }}>
           📊 Tablo: <strong>{data.targetTableName}</strong>
+        </div>
+      )}
+      {data.action === 'lookup_whatsapp_image' && (
+        <div style={{ marginTop: 5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ fontSize: 10, color: 'var(--foreground)', background: 'var(--card-bg)', padding: '3px 8px', borderRadius: 6, border: '1px solid var(--input-border)' }}>
+            📊 {data.targetTableName ? (
+              <>Tablo: <strong>{data.targetTableName}</strong></>
+            ) : (
+              <strong>Tüm veri tabloları (Otomatik)</strong>
+            )}
+          </div>
+          {Array.isArray(data.targetColumnNames) && data.targetColumnNames.length > 0 && (
+            <div
+              style={{
+                fontSize: 9.5,
+                fontWeight: 700,
+                color: 'var(--pc-tint-fg)',
+                background: 'var(--pc-tint)',
+                padding: '2px 8px',
+                borderRadius: 999,
+                border: '1px solid var(--pc-border)',
+                boxShadow: 'var(--pc-clay-pale)',
+              }}
+            >
+              🔎 {data.targetColumnNames.join(', ')}
+            </div>
+          )}
         </div>
       )}
       {data.action === 'transfer_call' && (
@@ -2629,7 +2855,7 @@ function EndNode({ id, data, selected }: { id: string; data: EndData; selected?:
         canDelete={data._canDelete}
         onDelete={data._onDelete}
       />
-      <NodeInfoBadge nodeId={id} summary={data._summary} explain={data._explain} />
+      <NodeInfoBadge nodeId={id} summary={data._summary} />
       <Handle
         type="target"
         position={Position.Top}
@@ -2661,7 +2887,13 @@ const FLOW_DIRECTION_LABELS: Record<'inbound' | 'outbound' | 'web' | 'whatsapp',
 }
 
 // ── Main Component ────────────────────────────────────────────────────────────
-export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'inbound' | 'outbound' | 'web' | 'whatsapp' }) {
+export default function FlowBuilder({
+  direction = 'inbound',
+  onDirtyChange,
+}: {
+  direction?: 'inbound' | 'outbound' | 'web' | 'whatsapp'
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const [nodes, setNodes, onNodesChange] = useNodesState([] as any)
   const [edges, setEdges, onEdgesChange] = useEdgesState([] as any)
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance | null>(null)
@@ -2681,15 +2913,17 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
   const [relationTitlesByTableId, setRelationTitlesByTableId] = useState<Record<string, string[]>>({})
   const [dynamicTablesLoading, setDynamicTablesLoading] = useState(true)
   const [serverIssues, setServerIssues] = useState<FlowIssue[]>([])
-  const [runtimeMode, setRuntimeMode] = useState<'legacy' | 'observe' | 'active'>('legacy')
 
-  // Right Inspector Tabs: 'props' | 'simulator' | 'prompt'
-  const [rightTab, setRightTab] = useState<'props' | 'simulator' | 'prompt'>('props')
+  // Right Inspector Tabs: 'props' | 'simulator'
+  const [rightTab, setRightTab] = useState<'props' | 'simulator'>('props')
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
-  const [fieldSourceModeOverride, setFieldSourceModeOverride] = useState<Record<string, 'table' | 'custom'>>({})
   const [fieldTableDraftByNode, setFieldTableDraftByNode] = useState<Record<string, string>>({})
   const lastReboundSignatureRef = useRef<string>('')
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
 
   // Undo / Redo History
   const historyRef = useRef<Array<{ nodes: Node[]; edges: Edge[] }>>([])
@@ -2705,6 +2939,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
   const [simVisitedEdgeIds, setSimVisitedEdgeIds] = useState<string[]>([])
   const [simFields, setSimFields] = useState<Record<string, string>>({ kayitli: 'false' })
   const [simInput, setSimInput] = useState('')
+  const [simImageInput, setSimImageInput] = useState('')
   const [simMode, setSimMode] = useState<'text' | 'voice'>('text')
   const [simGlobalPhrase, setSimGlobalPhrase] = useState('')
   const [simLog, setSimLog] = useState<Array<{ role: 'system' | 'ai' | 'user' | 'action'; text: string }>>([])
@@ -2720,7 +2955,11 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
       const { _issue, _simStatus, _onDuplicate, _onDelete, _canDelete, _summary, _explain, _fieldLabels, ...restData } = (n.data || {}) as any
       return { ...n, data: restData }
     })
-    const snapshot = { nodes: structuredClone(cleanNodes), edges: structuredClone(nextEdges) }
+    const cleanEdges = nextEdges.map(e => {
+      const { onSelectEdge: _fn, ...restData } = ((e.data || {}) as any)
+      return { ...e, data: restData }
+    })
+    const snapshot = { nodes: structuredClone(cleanNodes), edges: structuredClone(cleanEdges) }
     const sliced = historyRef.current.slice(0, historyIndex + 1)
     sliced.push(snapshot)
     if (sliced.length > 30) sliced.shift()
@@ -2815,34 +3054,6 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
       .then(data => { if (Array.isArray(data)) setPhonebook(data) })
       .catch(() => {})
   }, [loadDynamicTables])
-
-  // Load scenario execution mode for current direction & listen for live updates from VoiceAiSettings
-  useEffect(() => {
-    let cancelled = false
-    fetch(`/api/admin/flow/runtime?direction=${encodeURIComponent(direction)}`)
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (cancelled || !data) return
-        const resolved = data?.modes?.[direction] ?? data?.mode
-        if (resolved === 'observe' || resolved === 'active' || resolved === 'legacy') {
-          setRuntimeMode(resolved)
-        }
-      })
-      .catch(() => {})
-
-    const onAssistantSettingsUpdated = (event: Event) => {
-      const detail = (event as CustomEvent)?.detail
-      const nextMode = detail?.[direction]?.flowRuntimeMode
-      if (nextMode === 'legacy' || nextMode === 'observe' || nextMode === 'active') {
-        setRuntimeMode(nextMode)
-      }
-    }
-    window.addEventListener('clinic:assistant-settings-updated', onAssistantSettingsUpdated)
-    return () => {
-      cancelled = true
-      window.removeEventListener('clinic:assistant-settings-updated', onAssistantSettingsUpdated)
-    }
-  }, [direction])
 
   // Load flow for current direction
   useEffect(() => {
@@ -2987,41 +3198,12 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     [nodes, dynamicTables],
   )
 
-  // Yol özetleri: yalnızca akışın yapısı veya tablo etiketleri değişince yeniden hesaplanır.
+  // Yol özetleri: yalnızca akışın yapısı veya tablo etiketleri değişince yeniden hesaplanır (tamamen yerel).
   const graphHash = useMemo(() => flowGraphHash(nodes, edges), [nodes, edges])
   const nodeSummaries = useMemo(
     () => summarizeFlow(nodes, edges, fieldLabelMap),
     [graphHash, fieldLabelMap], // eslint-disable-line react-hooks/exhaustive-deps
   )
-  const explainCacheRef = useRef<Map<string, string | null>>(new Map())
-  const explainNode = useCallback(async (nodeId: string): Promise<string | null> => {
-    const key = `${direction}:${graphHash}:${nodeId}`
-    if (explainCacheRef.current.has(key)) return explainCacheRef.current.get(key) ?? null
-    const summary = nodeSummaries[nodeId]
-    if (!summary) return null
-    let text: string | null = null
-    try {
-      // Yalnızca akışın yapısından üretilen özet gönderilir; hasta verisi gönderilmez.
-      const res = await fetch('/api/admin/flow/explain-node', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          direction,
-          graphHash,
-          nodeId,
-          summary: { does: summary.does, when: summary.when, next: summary.next, warnings: summary.warnings },
-        }),
-      })
-      if (res.ok) {
-        const json = await res.json()
-        text = json?.source && json.source !== 'local' && typeof json.text === 'string' ? json.text : null
-      }
-    } catch {
-      text = null
-    }
-    explainCacheRef.current.set(key, text)
-    return text
-  }, [direction, graphHash, nodeSummaries])
 
   const displayNodes = useMemo(() => {
     return nodes.map(n => {
@@ -3044,16 +3226,51 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
           _onDelete: deleteNode,
           _canDelete: n.type !== 'startNode' && (n.type !== 'endNode' || endNodeCount > 1),
           _summary: nodeSummaries[n.id],
-          _explain: explainNode,
           _fieldLabels: fieldLabelMap,
         },
       }
     })
-  }, [nodes, liveIssues, simActive, simCurrentNodeId, simVisitedNodeSet, selectedNodeId, duplicateNode, deleteNode, endNodeCount, nodeSummaries, explainNode, fieldLabelMap])
+  }, [nodes, liveIssues, simActive, simCurrentNodeId, simVisitedNodeSet, selectedNodeId, duplicateNode, deleteNode, endNodeCount, nodeSummaries, fieldLabelMap])
+
+  const handleSelectEdge = useCallback((edgeId: string) => {
+    setSelectedEdgeId(edgeId)
+    setSelectedNodeId(null)
+    setRightTab('props')
+  }, [])
+
+  const updateSelectedEdge = useCallback(
+    (patch: { flowMode?: FlowEdgeMode; strictMessage?: string; sourceHandle?: string; label?: string }) => {
+      if (!selectedEdgeId) return
+      setEdges(eds => {
+        const updated = decorateEdges(
+          eds.map(e => {
+            if (e.id !== selectedEdgeId) return e
+            const nextFlowMode = patch.flowMode ?? readEdgeFlowMode(e)
+            const nextStrictMessage =
+              patch.strictMessage !== undefined ? patch.strictMessage : readEdgeStrictMessage(e)
+            return {
+              ...e,
+              ...(patch.sourceHandle !== undefined ? { sourceHandle: patch.sourceHandle } : {}),
+              ...(patch.label !== undefined ? { label: patch.label } : {}),
+              data: {
+                ...(e.data || {}),
+                flowMode: nextFlowMode,
+                strictMessage: nextFlowMode === 'strict' ? nextStrictMessage : '',
+              },
+            }
+          }),
+          nodes,
+        )
+        pushHistory(nodes, updated)
+        return updated
+      })
+    },
+    [selectedEdgeId, setEdges, nodes, pushHistory],
+  )
 
   const displayEdges = useMemo(() => {
-    return decorateEdges(edges, nodes, simActive ? simVisitedEdgeSet : undefined)
-  }, [edges, nodes, simActive, simVisitedEdgeSet])
+    return decorateEdges(edges, nodes, simActive ? simVisitedEdgeSet : undefined, handleSelectEdge, selectedEdgeId)
+  }, [edges, nodes, simActive, simVisitedEdgeSet, handleSelectEdge, selectedEdgeId])
 
   // Connect edges with automatic Evet/Hayır labels for ConditionNode
   const onConnect = useCallback((params: Connection) => {
@@ -3145,13 +3362,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
           data: cleanData,
         }
       })
-      const cleanEdges = edges.map(e => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
-        ...(typeof e.label === 'string' ? { label: e.label } : {}),
-      }))
+      const cleanEdges = serializeEdgesForServer(edges)
       const response = await fetch(`/api/admin/flow?direction=${direction}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -3241,13 +3452,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
         data: cleanData,
       }
     })
-    const cleanEdges = edges.map(e => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
-      ...(typeof e.label === 'string' ? { label: e.label } : {}),
-    }))
+    const cleanEdges = serializeEdgesForServer(edges)
     return { nodes: serverNodes, edges: cleanEdges }
   }, [nodes, edges])
 
@@ -3678,6 +3883,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     visitedNodes: string[]
     visitedEdges: string[]
     userMessage?: string
+    simulatedImageText?: string
     manualBranch?: 'true' | 'false'
     priorLogs?: Array<{ role: 'system' | 'ai' | 'user' | 'action'; text: string }>
   }) => {
@@ -3692,18 +3898,12 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
           data: cleanData,
         }
       })
-      const cleanEdges = edges.map(e => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
-        ...(typeof e.label === 'string' ? { label: e.label } : {}),
-      }))
+      const cleanEdges = serializeEdgesForServer(edges)
       const historyForAi = (params.priorLogs || simLog)
         .filter(item => item.role === 'ai' || item.role === 'user')
         .map(item => ({
           role: item.role === 'ai' ? ('model' as const) : ('user' as const),
-          text: item.text.replace(/^(🤖 AI[^:]*:|👤 Hasta[^:]*:|▶[^:]*:)\s*/i, ''),
+          text: item.text.replace(/^(🤖 AI[^:]*:|👤 (?:Hasta|Müşteri)[^:]*:|▶[^:]*:)\s*/i, ''),
         }))
 
       const res = await fetch('/api/admin/flow/simulate', {
@@ -3719,6 +3919,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
           visitedEdgeIds: params.visitedEdges,
           history: historyForAi,
           userMessage: params.userMessage,
+          ...(params.simulatedImageText ? { simulatedImageText: params.simulatedImageText } : {}),
           manualBranch: params.manualBranch,
         }),
       })
@@ -3806,6 +4007,24 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     })
   }
 
+  const submitSimulatedImage = () => {
+    const val = simImageInput.trim()
+    if (!val || simLoading) return
+    setSimImageInput('')
+    const userLogItem = { role: 'user' as const, text: `📷 Görsel Gönderildi (Simülasyon): "${val}"` }
+    const nextLogs = [...simLog, userLogItem]
+    setSimLog(nextLogs)
+    void callBackendAiSimulation({
+      targetNodeId: simCurrentNodeId,
+      currentFields: simFields,
+      visitedNodes: simVisitedNodeIds,
+      visitedEdges: simVisitedEdgeIds,
+      userMessage: '📷 Görsel',
+      simulatedImageText: val,
+      priorLogs: nextLogs,
+    })
+  }
+
   const chooseConditionBranchInSim = (branch: 'true' | 'false') => {
     if (simLoading) return
     const currentNode = nodes.find(n => n.id === simCurrentNodeId)
@@ -3830,7 +4049,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
     if (!phrase || simLoading) return
     setSimGlobalPhrase('')
     setSimActive(true)
-    const nextLogs = [...simLog, { role: 'user' as const, text: `👤 Hasta (Ara Söz): "${phrase}"` }]
+    const nextLogs = [...simLog, { role: 'user' as const, text: `👤 ${clinicProfile.entitySingular} (Ara Söz): "${phrase}"` }]
     setSimLog(nextLogs)
     void callBackendAiSimulation({
       targetNodeId: simCurrentNodeId || nodes.find(n => n.type === 'startNode')?.id || null,
@@ -3975,31 +4194,6 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
           )}
         </div>
 
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 700,
-              padding: '4px 10px',
-              borderRadius: 999,
-              background: 'var(--pc-tint, #e0f2fe)',
-              border: '1px solid var(--input-border)',
-              color: 'var(--pc-tint-fg, #0369a1)',
-              boxShadow: 'var(--pc-clay-pale)',
-            }}
-          >
-            Senaryo Modu:{' '}
-            {runtimeMode === 'active'
-              ? 'Adım Adım Sıralı İlerleme'
-              : runtimeMode === 'observe'
-              ? 'Deneme ve Gözlem Modu'
-              : 'Serbest ve Doğal Sohbet'}
-          </span>
-          <InfoTooltip title="Senaryo uygulama biçimi">
-            Bu kanalın senaryo uygulama biçimini Gelişmiş Sesli Yapay Zeka ve Kanal Asistanları Ayarları panelinden değiştirebilirsiniz.
-          </InfoTooltip>
-        </div>
-
         <div style={{ flex: 1 }} />
 
         {/* Undo / Redo */}
@@ -4062,24 +4256,6 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
           }}
         >
           📐 Otomatik Hizala
-        </button>
-
-        <button
-          type="button"
-          onClick={() => startSimulation()}
-          style={{
-            padding: '6px 12px',
-            borderRadius: 8,
-            background: simActive ? '#16a34a' : 'var(--card-bg)',
-            border: `1px solid ${simActive ? '#15803d' : '#16a34a'}`,
-            color: simActive ? '#ffffff' : '#15803d',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            boxShadow: simActive ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
-          }}
-        >
-          <span style={{ color: simActive ? '#ffffff' : 'inherit' }}>🧪 {simActive ? 'Simülasyon Açık' : 'Akışı Test Et'}</span>
         </button>
 
         <select
@@ -4313,31 +4489,6 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
             >
               + İşlem Yap
             </button>
-            {(direction === 'web' || direction === 'whatsapp') && (() => {
-              const targetAction = direction === 'whatsapp' ? 'send_whatsapp_location' : 'send_web_location'
-              const hasLocNode = nodes.some(n => n.data.action === targetAction)
-              return (
-                <button
-                  type="button"
-                  disabled={hasLocNode}
-                  onClick={() => addNode(direction === 'whatsapp' ? 'whatsappLocation' : 'webLocation')}
-                  style={{
-                    padding: '6px 11px',
-                    background: 'var(--pc-surface)',
-                    color: hasLocNode ? 'var(--foreground-3)' : 'var(--foreground)',
-                    borderRadius: 7,
-                    border: '1px solid var(--pc-border)',
-                    boxShadow: hasLocNode ? 'none' : 'var(--pc-clay-btn)',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    cursor: hasLocNode ? 'not-allowed' : 'pointer',
-                    opacity: hasLocNode ? 0.65 : 1,
-                  }}
-                >
-                  + Konum bilgisi gönder
-                </button>
-              )
-            })()}
             <button
               type="button"
               onClick={() => addNode('end')}
@@ -4369,10 +4520,11 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             onNodeClick={(_e, node) => {
               setSelectedNodeId(node.id)
               setSelectedEdgeId(null)
-              if (rightTab === 'prompt') setRightTab('props')
+              setRightTab('props')
             }}
             onNodeDoubleClick={(_e, node) => {
               setSelectedNodeId(node.id)
@@ -4462,26 +4614,9 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                 boxShadow: rightTab === 'simulator' ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
               }}
             >
-              <span style={{ color: rightTab === 'simulator' ? '#ffffff' : 'inherit' }}>🧪 Canlı Test</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab('prompt')}
-              style={{
-                flex: 1,
-                padding: '7px 8px',
-                borderRadius: 8,
-                border: '1px solid',
-                fontSize: 11,
-                fontWeight: 700,
-                cursor: 'pointer',
-                background: rightTab === 'prompt' ? '#2563eb' : 'var(--card-bg)',
-                borderColor: rightTab === 'prompt' ? '#1d4ed8' : 'var(--input-border)',
-                color: rightTab === 'prompt' ? '#ffffff' : 'var(--foreground)',
-                boxShadow: rightTab === 'prompt' ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
-              }}
-            >
-              <span style={{ color: rightTab === 'prompt' ? '#ffffff' : 'inherit' }}>📋 Yapay Zeka Talimatı</span>
+              <span style={{ color: rightTab === 'simulator' ? '#ffffff' : 'inherit' }}>
+                🧪 {simActive ? 'Canlı Test (Açık)' : 'Canlı Test'}
+              </span>
             </button>
           </div>
 
@@ -4505,10 +4640,12 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                   const srcNode = nodes.find(n => n.id === edge.source)
                   const tgtNode = nodes.find(n => n.id === edge.target)
                   const isCondEdge = srcNode?.type === 'conditionNode'
+                  const edgeMode = readEdgeFlowMode(edge)
+                  const strictMsg = readEdgeStrictMessage(edge)
 
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                      <div style={{ padding: 12, background: 'var(--card-inner)', border: '1px solid var(--input-border)', borderRadius: 10 }}>
+                      <div style={{ padding: 12, background: 'var(--card-inner)', border: '1px solid var(--input-border)', borderRadius: 12, boxShadow: 'var(--pc-neo-subcard)' }}>
                         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--foreground)', marginBottom: 6 }}>🔗 Bağlantı Çizgisi Özellikleri</div>
                         <div style={{ fontSize: 11, color: 'var(--foreground-2)', lineHeight: 1.5 }}>
                           Başlangıç: <strong>{(srcNode?.data as any)?.label || edge.source}</strong>
@@ -4525,59 +4662,157 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                           <div style={{ display: 'flex', gap: 8 }}>
                             <button
                               type="button"
-                              onClick={() => {
-                                setEdges(eds => {
-                                  const updated = decorateEdges(
-                                    eds.map(e => (e.id === edge.id ? { ...e, sourceHandle: 'true', label: 'Evet' } : e)),
-                                    nodes
-                                  )
-                                  pushHistory(nodes, updated)
-                                  return updated
-                                })
-                              }}
+                              onClick={() => updateSelectedEdge({ sourceHandle: 'true', label: 'Evet' })}
                               style={{
                                 flex: 1,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 5,
                                 padding: '8px',
-                                borderRadius: 8,
+                                borderRadius: 9,
                                 border: '1px solid #16a34a',
-                                background: edge.sourceHandle === 'true' ? '#16a34a' : 'var(--card-bg)',
+                                background: edge.sourceHandle === 'true' ? '#16a34a' : 'var(--pc-surface)',
+                                boxShadow: edge.sourceHandle === 'true' ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
                                 color: edge.sourceHandle === 'true' ? '#ffffff' : '#15803d',
                                 fontWeight: 700,
                                 fontSize: 11,
                                 cursor: 'pointer',
                               }}
                             >
-                              <span style={{ color: edge.sourceHandle === 'true' ? '#ffffff' : 'inherit' }}>✓ Evet (Yeşil Dal)</span>
+                              <Check size={13} strokeWidth={2.5} style={{ color: edge.sourceHandle === 'true' ? '#ffffff' : '#15803d' }} />
+                              <span style={{ color: edge.sourceHandle === 'true' ? '#ffffff' : '#15803d' }}>Evet (Yeşil Dal)</span>
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setEdges(eds => {
-                                  const updated = decorateEdges(
-                                    eds.map(e => (e.id === edge.id ? { ...e, sourceHandle: 'false', label: 'Hayır' } : e)),
-                                    nodes
-                                  )
-                                  pushHistory(nodes, updated)
-                                  return updated
-                                })
-                              }}
+                              onClick={() => updateSelectedEdge({ sourceHandle: 'false', label: 'Hayır' })}
                               style={{
                                 flex: 1,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 5,
                                 padding: '8px',
-                                borderRadius: 8,
+                                borderRadius: 9,
                                 border: '1px solid #dc2626',
-                                background: edge.sourceHandle === 'false' ? '#dc2626' : 'var(--card-bg)',
+                                background: edge.sourceHandle === 'false' ? '#dc2626' : 'var(--pc-surface)',
+                                boxShadow: edge.sourceHandle === 'false' ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
                                 color: edge.sourceHandle === 'false' ? '#ffffff' : '#dc2626',
                                 fontWeight: 700,
                                 fontSize: 11,
                                 cursor: 'pointer',
                               }}
                             >
-                              <span style={{ color: edge.sourceHandle === 'false' ? '#ffffff' : 'inherit' }}>✕ Hayır (Kırmızı Dal)</span>
+                              <X size={13} strokeWidth={2.5} style={{ color: edge.sourceHandle === 'false' ? '#ffffff' : '#dc2626' }} />
+                              <span style={{ color: edge.sourceHandle === 'false' ? '#ffffff' : '#dc2626' }}>Hayır (Kırmızı Dal)</span>
                             </button>
                           </div>
                         </div>
                       )}
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                          padding: 12,
+                          borderRadius: 12,
+                          background: 'var(--card-inner)',
+                          border: '1px solid var(--input-border)',
+                          boxShadow: 'var(--pc-neo-subcard)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                            Akış Modu
+                          </label>
+                          <InfoTooltip title="Çizgi Bazlı Akış Modu">
+                            <strong>Serbest (Rahat Konuşma):</strong> Noktalı çizgi ile gösterilir; müşteri bilgi tabanı ve yüklenen belgelerden rahatça soru sorabilir.<br />
+                            <strong>Sıkı (Odaklı Konuşma):</strong> Kalın düz çizgi ile gösterilir; hedef adım tamamlanana kadar asistan müşterinin başka konuya geçmesini engeller ve adımda tutar.
+                          </InfoTooltip>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                          <button
+                            type="button"
+                            aria-pressed={edgeMode === 'free'}
+                            onClick={() => updateSelectedEdge({ flowMode: 'free' })}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'flex-start',
+                              gap: 4,
+                              padding: '9px 10px',
+                              borderRadius: 10,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              border: edgeMode === 'free' ? '1.5px solid #1d4ed8' : '1px solid var(--input-border)',
+                              background: edgeMode === 'free'
+                                ? 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)'
+                                : 'var(--pc-surface)',
+                              boxShadow: edgeMode === 'free' ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 800, color: edgeMode === 'free' ? '#ffffff' : 'var(--foreground)' }}>
+                              <MessageCircle size={13} strokeWidth={2.3} style={{ color: edgeMode === 'free' ? '#ffffff' : 'var(--accent)' }} />
+                              <span style={{ color: edgeMode === 'free' ? '#ffffff' : 'var(--foreground)' }}>Serbest</span>
+                            </span>
+                            <span style={{ fontSize: 10, lineHeight: 1.35, color: edgeMode === 'free' ? '#ffffff' : 'var(--foreground-2)', opacity: edgeMode === 'free' ? 0.92 : 1 }}>
+                              Rahat konuşma, bilgi tabanı açık
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-pressed={edgeMode === 'strict'}
+                            onClick={() => updateSelectedEdge({ flowMode: 'strict' })}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'flex-start',
+                              gap: 4,
+                              padding: '9px 10px',
+                              borderRadius: 10,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              border: edgeMode === 'strict' ? '1.5px solid #1d4ed8' : '1px solid var(--input-border)',
+                              background: edgeMode === 'strict'
+                                ? 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)'
+                                : 'var(--pc-surface)',
+                              boxShadow: edgeMode === 'strict' ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 800, color: edgeMode === 'strict' ? '#ffffff' : 'var(--foreground)' }}>
+                              <Target size={13} strokeWidth={2.4} style={{ color: edgeMode === 'strict' ? '#ffffff' : 'var(--accent)' }} />
+                              <span style={{ color: edgeMode === 'strict' ? '#ffffff' : 'var(--foreground)' }}>Sıkı</span>
+                            </span>
+                            <span style={{ fontSize: 10, lineHeight: 1.35, color: edgeMode === 'strict' ? '#ffffff' : 'var(--foreground-2)', opacity: edgeMode === 'strict' ? 0.92 : 1 }}>
+                              İşlem bitene kadar odakta tutar
+                            </span>
+                          </button>
+                        </div>
+
+                        {edgeMode === 'strict' && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 2 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                              <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                                Kullanıcıyı Adımda Tutma Mesajı
+                              </label>
+                              <InfoTooltip title="Sıkı Akış Yönlendirmesi">
+                                Müşteri hedef adım bitmeden başka bir konuya geçmek isterse asistan bu cümleyle nazikçe adıma geri yönlendirir. Boş bırakırsanız varsayılan nazik yönlendirme kullanılır; müşteri işlemden açıkça vazgeçerse kilitlenmez.
+                              </InfoTooltip>
+                            </div>
+                            <textarea
+                              aria-label="Kullanıcıyı adımda tutma mesajı"
+                              value={strictMsg}
+                              onChange={e => updateSelectedEdge({ flowMode: 'strict', strictMessage: e.target.value })}
+                              placeholder="Örn: Önce bu adımı tamamlayalım, ardından diğer sorularınızı memnuniyetle yanıtlayayım."
+                              rows={3}
+                              style={{ ...inputStyle, resize: 'vertical' }}
+                            />
+                          </div>
+                        )}
+                      </div>
 
                       <button
                         type="button"
@@ -4595,10 +4830,11 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                           background: 'var(--flow-danger-bg)',
                           color: '#dc2626',
                           border: '1px solid #dc2626',
-                          borderRadius: 8,
+                          borderRadius: 9,
                           fontSize: 12,
                           fontWeight: 700,
                           cursor: 'pointer',
+                          boxShadow: 'var(--pc-clay-btn)',
                         }}
                       >
                         🗑️ Bağlantıyı Sil
@@ -4702,11 +4938,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                   }
                   const selectableFieldTables = getSelectableFlowTables(dynamicTables, true)
                   const resolvedDyn = resolveDynamicColumnMeta(d.fieldName, selectableFieldTables, d, relationTitlesByTableId)
-                  const inferredMode: 'table' | 'custom' =
-                    d.sourceTableId || resolvedDyn || !d.fieldName
-                      ? 'table'
-                      : 'custom'
-                  const sourceMode = fieldSourceModeOverride[selectedNode.id] || inferredMode
+                  const isLegacyCustomField = Boolean(!d.sourceTableId && !resolvedDyn && d.fieldName)
 
                   const activeTableId =
                     fieldTableDraftByNode[selectedNode.id] ||
@@ -4722,23 +4954,6 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                       ? d.sourceColumnId || ''
                       : ''
                   const selectedColumn = activeTable?.columns?.find(c => c.id === activeColumnId)
-
-                  const switchFieldSourceMode = (targetMode: 'table' | 'custom') => {
-                    setFieldSourceModeOverride(prev => ({ ...prev, [selectedNode.id]: targetMode }))
-                    if (targetMode === 'table' && !resolvedDyn) {
-                      const preferredTable =
-                        selectableFieldTables.find(t => (t.columns?.length || 0) > 0) || selectableFieldTables[0]
-                      if (preferredTable) {
-                        setFieldTableDraftByNode(prev => ({ ...prev, [selectedNode.id]: preferredTable.id }))
-                        const firstCol = preferredTable.columns?.[0]
-                        if (firstCol) {
-                          // AI Sorusu (d.description) KESİNLİKLE değiştirilmez
-                          const patch = mapDynamicColumnToFlowField(preferredTable, firstCol, relationTitlesByTableId)
-                          updateSelectedNode({ ...patch })
-                        }
-                      }
-                    }
-                  }
 
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -4756,7 +4971,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                           <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
-                            İstenecek Bilgi (Alan Adı)
+                            İstenecek Bilgi (Veri Tablosu Sütunu)
                           </label>
                           <button
                             type="button"
@@ -4778,220 +4993,163 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                           </button>
                         </div>
 
-                        {/* Kaynak Seçici: Veri Tablosu | Özel Alan */}
-                        <div
-                          role="tablist"
-                          aria-label="İstenecek bilgi kaynağı"
-                          style={{
-                            display: 'flex',
-                            gap: 4,
-                            padding: 3,
-                            borderRadius: 9,
-                            background: 'var(--input-bg)',
-                            border: '1px solid var(--input-border)',
-                            boxShadow: 'var(--pc-neo-inset)',
-                          }}
-                        >
-                          {([
-                            ['table', '📊 Veri Tablosu'],
-                            ['custom', '✍️ Özel Alan'],
-                          ] as const).map(([tabKey, tabLabel]) => {
-                            const active = sourceMode === tabKey
-                            return (
-                              <button
-                                key={tabKey}
-                                type="button"
-                                role="tab"
-                                aria-selected={active}
-                                onClick={() => switchFieldSourceMode(tabKey)}
-                                style={{
-                                  flex: 1,
-                                  padding: '6px 6px',
-                                  borderRadius: 7,
-                                  fontSize: 10,
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  border: active ? '1.5px solid #1d4ed8' : '1px solid var(--input-border)',
-                                  background: active ? 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)' : 'var(--pc-surface)',
-                                  boxShadow: active ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
-                                }}
-                              >
-                                <span style={{ color: active ? '#ffffff' : 'var(--foreground)' }}>{tabLabel}</span>
-                              </button>
-                            )
-                          })}
-                        </div>
+                        {isLegacyCustomField && (
+                          <div
+                            style={{
+                              padding: '7px 10px',
+                              borderRadius: 8,
+                              background: 'var(--card-bg)',
+                              border: '1px solid #d97706',
+                              fontSize: 11,
+                              color: 'var(--foreground-2)',
+                              lineHeight: 1.4,
+                            }}
+                          >
+                            Bu adım eski bir özel alana bağlı (<strong>{d.label || d.fieldName}</strong>). Aşağıdan bir veri tablosu sütunu seçerek güncelleyebilirsiniz.
+                          </div>
+                        )}
 
-                        {sourceMode === 'table' && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            {dynamicTables.length === 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {dynamicTables.length === 0 && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '8px 10px',
+                                borderRadius: 9,
+                                background: 'var(--card-bg)',
+                                border: '1px solid var(--input-border)',
+                                fontSize: 11,
+                                color: 'var(--foreground-2)',
+                              }}
+                            >
+                              <span>Henüz oluşturulmuş özel veri tablosu yok.</span>
+                              <InfoTooltip title="Veri Tablosu Sütunu Seçimi">
+                                <strong>Veri Tabloları</strong> sekmesinden tablo ve sütun oluşturup <strong>↻ Tabloları Yenile</strong> düğmesine tıklayarak sütun seçebilir veya alttan Randevu Takvimi tarih/saat alanlarını kullanabilirsiniz.
+                              </InfoTooltip>
+                            </div>
+                          )}
+                          <div>
+                            <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 4 }}>
+                              Veri Tablosu
+                            </label>
+                            <select
+                              aria-label="Veri Tablosu"
+                              value={activeTable?.id || ''}
+                              onChange={e => {
+                                const nextTableId = e.target.value
+                                setFieldTableDraftByNode(prev => ({ ...prev, [selectedNode.id]: nextTableId }))
+                                const nextTable = findSelectableFlowTable(nextTableId, dynamicTables)
+                                if (!nextTable) return
+                                const firstCol = nextTable.columns?.[0]
+                                if (firstCol) {
+                                  // AI Sorusu (d.description) KESİNLİKLE dokunulmadan korunur
+                                  const patch = mapDynamicColumnToFlowField(nextTable, firstCol, relationTitlesByTableId)
+                                  updateSelectedNode({ ...patch })
+                                } else {
+                                  updateSelectedNode({
+                                    fieldName: '',
+                                    label: `${nextTable.name} · Sütun Seçin`,
+                                    sourceTableId: nextTable.id,
+                                    sourceTableSlug: nextTable.slug,
+                                    sourceTableName: nextTable.name,
+                                    sourceColumnId: undefined,
+                                    sourceColumnSlug: undefined,
+                                    sourceColumnName: undefined,
+                                    sourceColumnType: undefined,
+                                  })
+                                }
+                              }}
+                              style={inputStyle}
+                            >
+                              {dynamicTables.length > 0 && (
+                                <optgroup label="Veri Tabloları">
+                                  {dynamicTables.map(t => (
+                                    <option key={t.id} value={t.id}>
+                                      {formatDynamicTableIcon(t.icon)} {t.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <optgroup label="Randevu Takvimi">
+                                <option value={VIRTUAL_APPOINTMENT_TABLE_ID}>📅 Randevu Takvimi</option>
+                              </optgroup>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 4 }}>
+                              Tablo Sütunu (Alan Adı)
+                            </label>
+                            {(activeTable?.columns?.length || 0) === 0 ? (
                               <div
                                 style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  gap: 8,
                                   padding: '8px 10px',
-                                  borderRadius: 9,
+                                  borderRadius: 8,
                                   background: 'var(--card-bg)',
                                   border: '1px solid var(--input-border)',
                                   fontSize: 11,
-                                  color: 'var(--foreground-2)',
+                                  color: 'var(--foreground-3)',
                                 }}
                               >
-                                <span>Henüz oluşturulmuş özel veri tablosu yok.</span>
-                                <InfoTooltip title="Veri Tablosu Sütunu Seçimi">
-                                  <strong>Veri Tabloları</strong> sekmesinden tablo ve sütun oluşturup <strong>↻ Tabloları Yenile</strong> düğmesine tıklayarak sütun seçebilir veya alttan Randevu Takvimi tarih/saat alanlarını kullanabilirsiniz.
-                                </InfoTooltip>
+                                Bu tabloda henüz sütun tanımlanmamış.
                               </div>
-                            )}
-                            <div>
-                              <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 4 }}>
-                                Veri Tablosu
-                              </label>
+                            ) : (
                               <select
-                                aria-label="Veri Tablosu"
-                                value={activeTable?.id || ''}
+                                aria-label="Tablo Sütunu"
+                                value={activeColumnId}
                                 onChange={e => {
-                                  const nextTableId = e.target.value
-                                  setFieldTableDraftByNode(prev => ({ ...prev, [selectedNode.id]: nextTableId }))
-                                  const nextTable = findSelectableFlowTable(nextTableId, dynamicTables)
-                                  if (!nextTable) return
-                                  const firstCol = nextTable.columns?.[0]
-                                  if (firstCol) {
-                                    // AI Sorusu (d.description) KESİNLİKLE dokunulmadan korunur
-                                    const patch = mapDynamicColumnToFlowField(nextTable, firstCol, relationTitlesByTableId)
-                                    updateSelectedNode({ ...patch })
-                                  } else {
-                                    updateSelectedNode({
-                                      fieldName: '',
-                                      label: `${nextTable.name} · Sütun Seçin`,
-                                      sourceTableId: nextTable.id,
-                                      sourceTableSlug: nextTable.slug,
-                                      sourceTableName: nextTable.name,
-                                      sourceColumnId: undefined,
-                                      sourceColumnSlug: undefined,
-                                      sourceColumnName: undefined,
-                                      sourceColumnType: undefined,
-                                    })
-                                  }
+                                  if (!activeTable) return
+                                  const col = activeTable.columns?.find(c => c.id === e.target.value)
+                                  if (!col) return
+                                  // AI Sorusu (d.description) KESİNLİKLE dokunulmadan korunur
+                                  const patch = mapDynamicColumnToFlowField(activeTable, col, relationTitlesByTableId)
+                                  updateSelectedNode({ ...patch })
                                 }}
                                 style={inputStyle}
                               >
-                                {dynamicTables.length > 0 && (
-                                  <optgroup label="Veri Tabloları">
-                                    {dynamicTables.map(t => (
-                                      <option key={t.id} value={t.id}>
-                                        {formatDynamicTableIcon(t.icon)} {t.name}
-                                      </option>
-                                    ))}
-                                  </optgroup>
-                                )}
-                                <optgroup label="Randevu Takvimi">
-                                  <option value={VIRTUAL_APPOINTMENT_TABLE_ID}>📅 Randevu Takvimi</option>
-                                </optgroup>
+                                <option value="">Sütun seçin…</option>
+                                {(activeTable?.columns || []).map(col => (
+                                  <option key={col.id} value={col.id}>
+                                    {col.name} ({FIELD_TYPE_META[col.fieldType]?.label || 'Alan'})
+                                  </option>
+                                ))}
                               </select>
-                            </div>
-
-                            <div>
-                              <label style={{ fontSize: 10, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 4 }}>
-                                Tablo Sütunu (Alan Adı)
-                              </label>
-                              {(activeTable?.columns?.length || 0) === 0 ? (
-                                <div
-                                  style={{
-                                    padding: '8px 10px',
-                                    borderRadius: 8,
-                                    background: 'var(--card-bg)',
-                                    border: '1px solid var(--input-border)',
-                                    fontSize: 11,
-                                    color: 'var(--foreground-3)',
-                                  }}
-                                >
-                                  Bu tabloda henüz sütun tanımlanmamış.
-                                </div>
-                              ) : (
-                                <select
-                                  aria-label="Tablo Sütunu"
-                                  value={activeColumnId}
-                                  onChange={e => {
-                                    if (!activeTable) return
-                                    const col = activeTable.columns?.find(c => c.id === e.target.value)
-                                    if (!col) return
-                                    // AI Sorusu (d.description) KESİNLİKLE dokunulmadan korunur
-                                    const patch = mapDynamicColumnToFlowField(activeTable, col, relationTitlesByTableId)
-                                    updateSelectedNode({ ...patch })
-                                  }}
-                                  style={inputStyle}
-                                >
-                                  <option value="">Sütun seçin…</option>
-                                  {(activeTable?.columns || []).map(col => (
-                                    <option key={col.id} value={col.id}>
-                                      {col.name} ({FIELD_TYPE_META[col.fieldType]?.label || 'Alan'})
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                            </div>
-
-                            {activeTable && selectedColumn && (
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  gap: 6,
-                                  flexWrap: 'wrap',
-                                  padding: '6px 10px',
-                                  borderRadius: 8,
-                                  background: 'var(--pc-tint)',
-                                  color: 'var(--pc-tint-fg)',
-                                  border: '1px solid #93c5fd',
-                                  boxShadow: 'var(--pc-clay-pale)',
-                                  fontSize: 10,
-                                  fontWeight: 700,
-                                }}
-                              >
-                                <span>
-                                  📊 {formatDynamicColumnDisplayLabel(activeTable.name, selectedColumn.name)}
-                                </span>
-                                <span>
-                                  {FIELD_TYPE_META[selectedColumn.fieldType]?.label || 'Metin'}
-                                  {selectedColumn.fieldType === 'relation' && resolvedDyn?.options?.length
-                                    ? ` (${resolvedDyn.options.length} kayıt)`
-                                    : ''}
-                                </span>
-                              </div>
                             )}
                           </div>
-                        )}
 
-                        {sourceMode === 'custom' && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                            <input
-                              value={d.sourceTableId ? '' : (d.fieldName || '')}
-                              onChange={e =>
-                                updateSelectedNode({
-                                  fieldName: e.target.value,
-                                  label: undefined,
-                                  ...clearDynamicSourceMeta(),
-                                })
-                              }
-                              placeholder="Örn: tc_kimlik, dogum_tarihi, ozel_not"
-                              style={inputStyle}
-                            />
-                            <input
-                              value={d.sourceTableId ? '' : (d.label && d.label !== d.fieldName ? d.label : '')}
-                              onChange={e =>
-                                updateSelectedNode({
-                                  label: e.target.value || d.fieldName || 'Bilgi Al',
-                                })
-                              }
-                              placeholder="Görünür Başlık (Opsiyonel, örn: T.C. Kimlik Numarası)"
-                              style={inputStyle}
-                            />
-                          </div>
-                        )}
+                          {activeTable && selectedColumn && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 6,
+                                flexWrap: 'wrap',
+                                padding: '6px 10px',
+                                borderRadius: 8,
+                                background: 'var(--pc-tint)',
+                                color: 'var(--pc-tint-fg)',
+                                border: '1px solid #93c5fd',
+                                boxShadow: 'var(--pc-clay-pale)',
+                                fontSize: 10,
+                                fontWeight: 700,
+                              }}
+                            >
+                              <span>
+                                📊 {formatDynamicColumnDisplayLabel(activeTable.name, selectedColumn.name)}
+                              </span>
+                              <span>
+                                {FIELD_TYPE_META[selectedColumn.fieldType]?.label || 'Metin'}
+                                {selectedColumn.fieldType === 'relation' && resolvedDyn?.options?.length
+                                  ? ` (${resolvedDyn.options.length} kayıt)`
+                                  : ''}
+                              </span>
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       <div>
@@ -5006,33 +5164,6 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                           style={{ ...inputStyle, resize: 'vertical' }}
                         />
                       </div>
-
-                      <div>
-                        <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>Veri Tipi ve Doğrulama</label>
-                        <select value={d.fieldType || 'text'} onChange={e => updateSelectedNode({ fieldType: e.target.value as FlowFieldType })} style={inputStyle}>
-                          <option value="text">Metin (Serbest Yanıt)</option>
-                          <option value="number">Sayı / Puan / Tutar</option>
-                          <option value="boolean">Evet / Hayır (Onay)</option>
-                          <option value="phone">Telefon Numarası</option>
-                          <option value="email">E-Posta Adresi</option>
-                          <option value="date">Tarih (GG.AA.YYYY)</option>
-                          <option value="time">Saat (SS:DD)</option>
-                          <option value="enum">Seçenekli Liste</option>
-                          <option value="user">Sistem Kullanıcısı (Hekim / Personel)</option>
-                        </select>
-                      </div>
-
-                      {d.fieldType === 'enum' && (
-                        <div>
-                          <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>Seçenekler (Virgülle ayırın)</label>
-                          <input
-                            value={d.enumValues ? d.enumValues.join(', ') : ''}
-                            onChange={e => updateSelectedNode({ enumValues: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })}
-                            placeholder="Örn: danışmanlık, bilgi talebi, randevu"
-                            style={inputStyle}
-                          />
-                        </div>
-                      )}
 
                       <label
                         style={{
@@ -5086,32 +5217,14 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                 {/* ActionNode Inspector */}
                 {selectedNode?.type === 'actionNode' && (() => {
                   const d = selectedNode.data as ActionData
-                  if (d.action === 'send_web_location' || d.action === 'send_whatsapp_location') return (
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
-                        padding: 12,
-                        borderRadius: 12,
-                        background: 'var(--card-inner)',
-                        border: '1px solid var(--input-border)',
-                        boxShadow: 'var(--pc-neo-subcard)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <strong style={{ fontSize: 12.5, color: 'var(--foreground)' }}>📍 Konum bilgisi gönder</strong>
-                        <InfoTooltip title={d.action === 'send_whatsapp_location' ? 'WhatsApp sohbetinde konum paylaşımı' : 'WhatsApp ile konum paylaşımı'}>
-                          {d.action === 'send_whatsapp_location'
-                            ? 'Müşteri WhatsApp sohbetinde konum veya yol tarifi istediğinde asistan kayıtlı konum pimini ve Tam Adres Tarifi bilgisini doğrudan sohbete gönderir. Birden fazla şube varsa müşterinin seçtiği şubenin kayıtlı konumunu kullanır. Bu adım ekli olmasa bile asistan kayıtlı adres ve adres tarifini metin olarak paylaşır.'
-                            : 'Müşteri konumun WhatsApp ile gönderilmesini isterse asistan telefon numarasını ve onayını alır. Birden fazla şube varsa müşterinin seçtiği şubenin kayıtlı konumunu kullanır. Bu adım ekli olmasa bile asistan kayıtlı Tam Adres Tarifi metnini doğrudan paylaşır.'}
-                        </InfoTooltip>
-                      </div>
-                      <p style={{ margin: 0, fontSize: 11.5, color: 'var(--foreground-2)', lineHeight: 1.5 }}>
-                        Bağımsız işlemdir; ok bağlamadan görüşmenin her aşamasında çalışır.
-                      </p>
-                    </div>
+                  const hasOtherStandaloneLocation = (targetAction: 'send_web_location' | 'send_whatsapp_location') =>
+                    nodes.some(n => n.id !== selectedNode.id && n.type === 'actionNode' && n.data?.action === targetAction)
+                  const isLegacyAction = ['set_variable', 'send_sms', 'wait_reprompt', 'wait', 'switch_prompt', 'randevuOlustur', 'notBirak'].includes(
+                    String(d.action || ''),
                   )
+                  const isLegacyTrigger = ['on_silence', 'on_no_match', 'on_call_end'].includes(String(d.eventTrigger || ''))
+                  const showEventTriggerSelect =
+                    !isStandaloneLocationAction(d.action) && (direction !== 'web' || Boolean(d.eventTrigger))
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                       <div>
@@ -5120,38 +5233,288 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                           value={d.action || ''}
                           onChange={e => {
                             const action = e.target.value
+                            if (isStandaloneLocationAction(action)) {
+                              setEdges(eds => {
+                                const filtered = eds.filter(edge => edge.source !== selectedNode.id && edge.target !== selectedNode.id)
+                                return filtered.length === eds.length ? eds : filtered
+                              })
+                            }
                             updateSelectedNode({
                               action,
                               label: ACTION_LABELS[action] || e.target.options[e.target.selectedIndex].text,
+                              ...(isStandaloneLocationAction(action) ? { eventTrigger: undefined, triggerKeywords: undefined } : {}),
                               ...(action === 'send_wa_location' && !d.triggerKeywords ? { triggerKeywords: 'konum, adres, yol tarifi, nasıl gelebilirim' } : {}),
                               ...(action === 'transfer_call' && d.requireConfirmation === undefined ? { requireConfirmation: true } : {}),
+                              ...(action === 'lookup_whatsapp_image' && !d.eventTrigger ? { eventTrigger: 'on_whatsapp_image' } : {}),
                             })
                           }}
                           style={inputStyle}
                         >
                           <option value="">Bir işlem seçin...</option>
                           <option value="save_appointment_pending">📝 Randevu Talebi Oluştur (Onay Bekler)</option>
-                          <option value="save_patient_note">🗒️ Hastadan Not Al (Bankoya İlet)</option>
+                          <option value="save_patient_note">🗒️ Müşteriden Not Al (Yetkiliye İlet)</option>
                           <option value="save_record">💾 Veri Tablosuna Kaydet</option>
-                          <option value="set_variable">{ACTION_LABELS.set_variable}</option>
-                          <option value="send_sms">{ACTION_LABELS.send_sms}</option>
-                          <option value="wait_reprompt">{ACTION_LABELS.wait_reprompt}</option>
-                          <option value="switch_prompt">{ACTION_LABELS.switch_prompt}</option>
                           {direction === 'whatsapp' ? (
-                            <option value="send_wa_message">📱 WhatsApp Mesajı Gönder</option>
+                            <>
+                              <option value="lookup_whatsapp_image">📷 Görselden Oku ve Tabloda Ara</option>
+                              <option value="send_wa_message">📱 WhatsApp Mesajı Gönder</option>
+                              <option value="send_whatsapp_location" disabled={hasOtherStandaloneLocation('send_whatsapp_location')}>
+                                📍 Konum Bilgisi Gönder (Harita Pimi)
+                              </option>
+                            </>
                           ) : direction === 'web' ? (
-                            <option value="end_call">👋 Bilgi Ver ve Görüşmeyi Tamamla</option>
+                            <>
+                              <option value="send_web_location" disabled={hasOtherStandaloneLocation('send_web_location')}>
+                                📍 Konum Bilgisi Gönder (Onaylı WhatsApp)
+                              </option>
+                              {d.action === 'end_call' && <option value="end_call">👋 Bilgi Ver ve Görüşmeyi Tamamla (eski)</option>}
+                            </>
                           ) : (
                             <>
-                              <option value="end_call">📴 Bilgi Ver ve Telefon Hattını Kapat (Santral)</option>
                               <option value="transfer_call">📞 Santrale / Dahiliye Aktar</option>
-                              <option value="send_wa_location">📍 Arayan Numaraya WhatsApp Konum Gönder (Santral)</option>
+                              <option value="send_wa_location">📍 Arayan Numaraya WhatsApp Konum Gönder</option>
+                              <option value="end_call">📴 Bilgi Ver ve Telefon Hattını Kapat</option>
                             </>
                           )}
-                          {d.action === 'randevuOlustur' && <option value="randevuOlustur">📝 Randevu Oluştur</option>}
-                          {d.action === 'notBirak' && <option value="notBirak">🗒️ Anket / Hasta Notu Kaydet</option>}
+                          {direction !== 'whatsapp' && d.action === 'lookup_whatsapp_image' && (
+                            <option value="lookup_whatsapp_image">📷 Görselden Oku ve Tabloda Ara</option>
+                          )}
+                          {isLegacyAction && (
+                            <option value={d.action}>{ACTION_LABELS[d.action] || d.action} (eski)</option>
+                          )}
                         </select>
                       </div>
+
+                      {isStandaloneLocationAction(d.action) && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 8,
+                              padding: 12,
+                              borderRadius: 12,
+                              background: 'var(--card-inner)',
+                              border: '1px solid var(--input-border)',
+                              boxShadow: 'var(--pc-neo-subcard)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                              <strong style={{ fontSize: 12.5, color: 'var(--foreground)' }}>📍 Konum bilgisi gönder</strong>
+                              <InfoTooltip title={d.action === 'send_whatsapp_location' ? 'WhatsApp sohbetinde konum paylaşımı' : 'WhatsApp ile konum paylaşımı'}>
+                                {d.action === 'send_whatsapp_location'
+                                  ? 'Müşteri WhatsApp sohbetinde konum veya yol tarifi istediğinde asistan kayıtlı konum pimini ve Tam Adres Tarifi bilgisini doğrudan sohbete gönderir. Birden fazla şube varsa müşterinin seçtiği şubenin kayıtlı konumunu kullanır. Bu adım ekli olmasa bile asistan kayıtlı adres ve adres tarifini metin olarak paylaşır.'
+                                  : 'Müşteri konumun WhatsApp ile gönderilmesini isterse asistan telefon numarasını ve onayını alır. Birden fazla şube varsa müşterinin seçtiği şubenin kayıtlı konumunu kullanır. Bu adım ekli olmasa bile asistan kayıtlı Tam Adres Tarifi metnini doğrudan paylaşır.'}
+                              </InfoTooltip>
+                            </div>
+                            <p style={{ margin: 0, fontSize: 11.5, color: 'var(--foreground-2)', lineHeight: 1.5 }}>
+                              Bağımsız işlemdir; ok bağlamadan görüşmenin her aşamasında çalışır.
+                            </p>
+                          </div>
+                          <AddressDirectionsCard compact onToast={showToast} />
+                        </div>
+                      )}
+
+                      {d.action === 'lookup_whatsapp_image' && (() => {
+                        const selectedLookupTable = d.targetTableId
+                          ? dynamicTables.find(t => t.id === d.targetTableId)
+                          : undefined
+                        const selectedColIds = Array.isArray(d.targetColumnIds) ? d.targetColumnIds : []
+                        const toggleLookupColumn = (colId: string) => {
+                          if (!selectedLookupTable) return
+                          const nextIds = selectedColIds.includes(colId)
+                            ? selectedColIds.filter(id => id !== colId)
+                            : [...selectedColIds, colId]
+                          const nextNames = selectedLookupTable.columns
+                            .filter(c => nextIds.includes(c.id))
+                            .map(c => c.name)
+                          updateSelectedNode({
+                            targetColumnIds: nextIds.length > 0 ? nextIds : undefined,
+                            targetColumnNames: nextNames.length > 0 ? nextNames : undefined,
+                          })
+                        }
+                        return (
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 12,
+                              padding: 12,
+                              borderRadius: 12,
+                              background: 'var(--card-inner)',
+                              border: '1px solid var(--input-border)',
+                              boxShadow: 'var(--pc-neo-subcard)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                                  Hedef Veri Tablosu
+                                </label>
+                                <InfoTooltip title="Görselden Oku ve Tabloda Ara">
+                                  Müşteri WhatsApp’tan görsel gönderdiğinde görseldeki yazılar ve kodlar bellek içinde okunur (görsel saklanmaz), ardından seçtiğiniz tablo ve sütunlarda aranır. Sonuçları doğrudan yanıtlayabilir veya bu adımdan sonra bir Koşul düğümü bağlayarak dallandırabilirsiniz.
+                                </InfoTooltip>
+                              </div>
+                              <select
+                                aria-label="Görsel araması için hedef veri tablosu"
+                                value={d.targetTableId || ''}
+                                onChange={e => {
+                                  const tblId = e.target.value
+                                  const tbl = dynamicTables.find(t => t.id === tblId)
+                                  updateSelectedNode({
+                                    targetTableId: tblId || undefined,
+                                    targetTableSlug: tbl?.slug || undefined,
+                                    targetTableName: tbl?.name || undefined,
+                                    targetColumnIds: undefined,
+                                    targetColumnNames: undefined,
+                                    label: tbl ? `📷 Görselden Oku · ${tbl.name}` : ACTION_LABELS.lookup_whatsapp_image,
+                                  })
+                                }}
+                                style={inputStyle}
+                              >
+                                <option value="">Tüm veri tablolarında ara (Otomatik)</option>
+                                {dynamicTables.map(t => (
+                                  <option key={t.id} value={t.id}>
+                                    {formatDynamicTableIcon(t.icon)} {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                              {dynamicTables.length === 0 && (
+                                <div style={{ fontSize: 11, color: 'var(--foreground-3)', lineHeight: 1.4 }}>
+                                  Henüz veri tablonuz yok. Veri Tabloları sekmesinden tablo eklediğinizde burada seçebilirsiniz.
+                                </div>
+                              )}
+                            </div>
+
+                            {selectedLookupTable && (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                  <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                                    Aranacak Sütunlar (Çoklu Seçim)
+                                  </label>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    {selectedColIds.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => updateSelectedNode({ targetColumnIds: undefined, targetColumnNames: undefined })}
+                                        style={{
+                                          padding: '2px 7px',
+                                          borderRadius: 8,
+                                          border: '1px solid var(--input-border)',
+                                          background: 'var(--pc-surface)',
+                                          boxShadow: 'var(--pc-clay-btn)',
+                                          color: 'var(--foreground-2)',
+                                          fontSize: 10,
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        Temizle
+                                      </button>
+                                    )}
+                                    <InfoTooltip title="Aranacak Sütunlar">
+                                      Birden fazla sütun seçebilirsiniz (ör. Stok Kodu ve Barkod). Hiçbir sütun seçmezseniz seçili tablonun tüm sütunlarında arama yapılır.
+                                    </InfoTooltip>
+                                  </div>
+                                </div>
+
+                                {(selectedLookupTable.columns || []).length === 0 ? (
+                                  <div style={{ fontSize: 11, color: 'var(--foreground-3)' }}>
+                                    Bu tabloda henüz sütun tanımlanmamış.
+                                  </div>
+                                ) : (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                    {selectedLookupTable.columns.map(col => {
+                                      const active = selectedColIds.includes(col.id)
+                                      return (
+                                        <button
+                                          key={col.id}
+                                          type="button"
+                                          onClick={() => toggleLookupColumn(col.id)}
+                                          style={{
+                                            padding: '5px 10px',
+                                            borderRadius: 999,
+                                            fontSize: 11,
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            border: active ? '1.5px solid #1d4ed8' : '1px solid var(--input-border)',
+                                            background: active
+                                              ? 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)'
+                                              : 'var(--pc-surface)',
+                                            boxShadow: active ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
+                                          }}
+                                        >
+                                          <span style={{ color: active ? '#ffffff' : 'var(--foreground)' }}>
+                                            {active ? `✓ ${col.name}` : col.name}
+                                          </span>
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                )}
+                                <div style={{ fontSize: 10.5, color: 'var(--foreground-3)', lineHeight: 1.4 }}>
+                                  {selectedColIds.length === 0
+                                    ? 'Sütun seçilmediği için bu tablonun tüm sütunlarında aranır.'
+                                    : `Seçili sütunlar: ${(d.targetColumnNames || []).join(', ')}`}
+                                </div>
+                              </div>
+                            )}
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                                  Kayıt Bulunursa Yanıt Talimatı (Opsiyonel)
+                                </label>
+                                <InfoTooltip title="Kayıt Bulunursa Yanıt">
+                                  Bu adımdan sonra ayrıca Koşul düğümü bağlamazsanız asistan eşleşen kayıt için bu talimata göre doğrudan yanıt verir. Koşul düğümü bağlarsanız dallanma kurallarınız çalışır.
+                                </InfoTooltip>
+                              </div>
+                              <textarea
+                                value={(d.imageFoundReply as string) || ''}
+                                onChange={e => updateSelectedNode({ imageFoundReply: e.target.value || undefined })}
+                                placeholder="Örn: Eşleşen ürünün adını, güncel stok durumunu ve fiyat bilgisini kısa ve net şekilde paylaş."
+                                rows={2}
+                                style={{ ...inputStyle, resize: 'vertical' }}
+                              />
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                                  Kayıt Bulunamazsa Yanıt Talimatı (Opsiyonel)
+                                </label>
+                                <InfoTooltip title="Kayıt Bulunamazsa Yanıt">
+                                  Görseldeki yazı veya kod seçili tabloda bulunamazsa ya da görsel okunamazsa asistanın müşteriye vereceği yanıtı yönlendirir.
+                                </InfoTooltip>
+                              </div>
+                              <textarea
+                                value={(d.imageNotFoundReply as string) || ''}
+                                onChange={e => updateSelectedNode({ imageNotFoundReply: e.target.value || undefined })}
+                                placeholder="Örn: Görseldeki ürün kodunun sistemde bulunamadığını belirt ve stok kodunu yazarak paylaşmasını rica et."
+                                rows={2}
+                                style={{ ...inputStyle, resize: 'vertical' }}
+                              />
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                                  Görsel Okuma İpucu (Opsiyonel)
+                                </label>
+                                <InfoTooltip title="Görsel Okuma İpucu">
+                                  Görselde özellikle dikkat edilmesini istediğiniz kod biçimini veya alanı belirtebilirsiniz (ör. etiket üzerindeki barkod veya SK ile başlayan kod).
+                                </InfoTooltip>
+                              </div>
+                              <input
+                                value={(d.imageReadHint as string) || ''}
+                                onChange={e => updateSelectedNode({ imageReadHint: e.target.value || undefined })}
+                                placeholder="Örn: Etiket üzerindeki SK ile başlayan stok koduna veya barkoda odaklan"
+                                style={inputStyle}
+                              />
+                            </div>
+                          </div>
+                        )
+                      })()}
 
                       {d.action === 'save_record' && (
                         <div
@@ -5198,27 +5561,38 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                         </div>
                       )}
 
-                      <div>
-                        <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>
-                          ⚡ Olay Tetikleyici (Opsiyonel)
-                        </label>
-                        <select
-                          value={(d.eventTrigger as string) || ''}
-                          onChange={e => updateSelectedNode({ eventTrigger: e.target.value || undefined })}
-                          style={inputStyle}
-                        >
-                          <option value="">Normal Akış Adımı (Olay Yok)</option>
-                          <option value="on_silence">🤫 Sessiz Kalındığında</option>
-                          <option value="on_no_match">❓ Cevap Anlaşılamadığında</option>
-                          {(direction === 'inbound' || direction === 'outbound') && (
-                            <option value="on_transfer_fail">📵 Santral Aktarımı Başarısız Olduğunda</option>
-                          )}
-                          <option value="on_call_end">📴 Görüşme Kapandığında</option>
-                          {direction === 'whatsapp' && (
-                            <option value="on_whatsapp_message">💬 WhatsApp Mesajı Geldiğinde</option>
-                          )}
-                        </select>
-                      </div>
+                      {showEventTriggerSelect && (
+                        <div>
+                          <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--foreground-2)', display: 'block', marginBottom: 6 }}>
+                            ⚡ Olay Tetikleyici (Opsiyonel)
+                          </label>
+                          <select
+                            value={(d.eventTrigger as string) || ''}
+                            onChange={e => updateSelectedNode({ eventTrigger: e.target.value || undefined })}
+                            style={inputStyle}
+                          >
+                            <option value="">Normal Akış Adımı (Olay Yok)</option>
+                            {(direction === 'inbound' || direction === 'outbound') && (
+                              <option value="on_transfer_fail">📵 Santral Aktarımı Başarısız Olduğunda</option>
+                            )}
+                            {direction === 'whatsapp' && (
+                              <>
+                                <option value="on_whatsapp_message">💬 WhatsApp Mesajı Geldiğinde</option>
+                                <option value="on_whatsapp_image">📷 Görsel Gönderildiğinde</option>
+                              </>
+                            )}
+                            {isLegacyTrigger && (
+                              <option value={d.eventTrigger}>
+                                {d.eventTrigger === 'on_silence'
+                                  ? '🤫 Sessiz Kalındığında (eski)'
+                                  : d.eventTrigger === 'on_no_match'
+                                  ? '❓ Cevap Anlaşılamadığında (eski)'
+                                  : '📴 Görüşme Kapandığında (eski)'}
+                              </option>
+                            )}
+                          </select>
+                        </div>
+                      )}
 
                       {d.action === 'webhook' && (
                         <div style={{ padding: 12, borderRadius: 10, background: '#dc2626', border: '1px solid #b91c1c', fontSize: 12, fontWeight: 700 }}>
@@ -5291,11 +5665,14 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                       )}
 
                       {d.action === 'send_wa_location' && (
-                        <WhatsAppLocationAddressPicker
-                          nodeData={d}
-                          updateSelectedNode={updateSelectedNode}
-                          inputStyle={inputStyle}
-                        />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <WhatsAppLocationAddressPicker
+                            nodeData={d}
+                            updateSelectedNode={updateSelectedNode}
+                            inputStyle={inputStyle}
+                          />
+                          <AddressDirectionsCard compact onToast={showToast} />
+                        </div>
                       )}
 
                       {d.action === 'transfer_call' && (
@@ -5489,31 +5866,33 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                   </div>
                 </div>
 
-                {/* Yazılı / Sesli anahtarı */}
-                <div role="tablist" aria-label="Test şekli" style={{ display: 'flex', gap: 4, padding: 4, borderRadius: 12, background: 'var(--input-bg)', border: '1.5px solid var(--input-border)', boxShadow: 'var(--pc-neo-inset)' }}>
-                  {([['text', '⌨️ Yazılı'], ['voice', '🎙️ Sesli']] as const).map(([mode, label]) => {
-                    const active = simMode === mode
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setSimMode(mode)}
-                        style={{
-                          flex: 1, padding: '7px 10px', borderRadius: 9, cursor: 'pointer', fontSize: 12, fontWeight: 700,
-                          border: active ? '1.5px solid #1d4ed8' : '1.5px solid var(--input-border)',
-                          background: active ? 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)' : 'var(--pc-surface)',
-                          boxShadow: active ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
-                        }}
-                      >
-                        <span style={{ color: active ? '#ffffff' : 'var(--foreground)' }}>{label}</span>
-                      </button>
-                    )
-                  })}
-                </div>
+                {/* Yazılı / Sesli anahtarı (WhatsApp yalnızca yazılı kanaldır) */}
+                {direction !== 'whatsapp' && (
+                  <div role="tablist" aria-label="Test şekli" style={{ display: 'flex', gap: 4, padding: 4, borderRadius: 12, background: 'var(--input-bg)', border: '1.5px solid var(--input-border)', boxShadow: 'var(--pc-neo-inset)' }}>
+                    {([['text', '⌨️ Yazılı'], ['voice', '🎙️ Sesli']] as const).map(([mode, label]) => {
+                      const active = simMode === mode
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setSimMode(mode)}
+                          style={{
+                            flex: 1, padding: '7px 10px', borderRadius: 9, cursor: 'pointer', fontSize: 12, fontWeight: 700,
+                            border: active ? '1.5px solid #1d4ed8' : '1.5px solid var(--input-border)',
+                            background: active ? 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)' : 'var(--pc-surface)',
+                            boxShadow: active ? 'var(--pc-clay-primary)' : 'var(--pc-clay-btn)',
+                          }}
+                        >
+                          <span style={{ color: active ? '#ffffff' : 'var(--foreground)' }}>{label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
 
-                {simMode === 'voice' && (
+                {direction !== 'whatsapp' && simMode === 'voice' && (
                   <SimulatorVoicePanel
                     direction={direction}
                     nodes={nodes}
@@ -5585,7 +5964,7 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                 </div>
 
                 {/* Yazılı mod: seçili adım için mesaj girişi */}
-                {simMode === 'text' && (() => {
+                {(direction === 'whatsapp' || simMode === 'text') && (() => {
                   const d = (selectedSimNode?.data || {}) as FieldData
                   const legacySamples = LEGACY_FIELD_LABELS[d.fieldName]?.samples
                   const dynSamples = resolveDynamicColumnMeta(d.fieldName, getSelectableFlowTables(dynamicTables, true), d, relationTitlesByTableId)?.samples
@@ -5687,94 +6066,86 @@ export default function FlowBuilder({ direction = 'inbound' }: { direction?: 'in
                   </div>
                 )}
 
-                {/* Global Keyword Trigger Test Box */}
-                <div style={{ padding: 10, background: 'var(--card-inner)', border: '1px solid var(--input-border)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--foreground-2)' }}>
-                    ⚡ Global Anahtar Kelime Tetikleyici Testi (Örn: konum, yetkili):
+                {/* WhatsApp Görsel Gönderme Testi */}
+                {direction === 'whatsapp' && (
+                  <div style={{ padding: 10, background: 'var(--card-inner)', border: '1px solid var(--input-border)', borderRadius: 10, boxShadow: 'var(--pc-neo-subcard)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                        📷 Görsel Gönderme Testi (Örnek Kod / Yazı)
+                      </span>
+                      <InfoTooltip title="WhatsApp Görsel Testi">
+                        Müşterinin fotoğraf attığı senaryoyu deneyin: görselde okunduğunu varsaydığınız stok kodunu veya yazıyı girin, sistem işletmenizin gerçek veri tablolarında salt-okunur arama yapıp akış ve koşul dallarını test eder.
+                      </InfoTooltip>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        value={simImageInput}
+                        disabled={simLoading}
+                        onChange={e => setSimImageInput(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submitSimulatedImage() } }}
+                        placeholder="Örn: STK-4821 veya Bosch Matkap"
+                        style={{ ...inputStyle, padding: '6px 9px', fontSize: 11, flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        disabled={simLoading || !simImageInput.trim()}
+                        onClick={submitSimulatedImage}
+                        style={{
+                          padding: '6px 11px',
+                          borderRadius: 8,
+                          background: 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)',
+                          border: '1px solid #1d4ed8',
+                          boxShadow: 'var(--pc-clay-primary)',
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          cursor: simLoading || !simImageInput.trim() ? 'not-allowed' : 'pointer',
+                          opacity: simLoading || !simImageInput.trim() ? 0.6 : 1,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <span style={{ color: '#ffffff' }}>📷 Test Et</span>
+                      </button>
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      value={simGlobalPhrase}
-                      onChange={e => setSimGlobalPhrase(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); triggerGlobalKeywordInSim() } }}
-                      placeholder="Örn: konum atar mısınız, yetkiliye bağla"
-                      style={{ ...inputStyle, padding: '6px 9px', fontSize: 11 }}
-                    />
-                    <button
-                      type="button"
-                      onClick={triggerGlobalKeywordInSim}
-                      style={{
-                        padding: '6px 11px',
-                        borderRadius: 7,
-                        background: 'var(--card-bg)',
-                        border: '1px solid var(--input-border)',
-                        color: 'var(--foreground)',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      Tetikle
-                    </button>
+                )}
+
+                {/* Global Keyword Trigger Test Box (yalnızca telefon kanalında tetikleyici kelimeli adım varsa) */}
+                {(direction === 'inbound' || direction === 'outbound') &&
+                  nodes.some(n => n.type === 'actionNode' && Boolean(String((n.data as any)?.triggerKeywords || '').trim())) && (
+                  <div style={{ padding: 10, background: 'var(--card-inner)', border: '1px solid var(--input-border)', borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--foreground-2)' }}>
+                      ⚡ Global Anahtar Kelime Tetikleyici Testi (Örn: konum, yetkili):
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        value={simGlobalPhrase}
+                        onChange={e => setSimGlobalPhrase(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); triggerGlobalKeywordInSim() } }}
+                        placeholder="Örn: konum atar mısınız, yetkiliye bağla"
+                        style={{ ...inputStyle, padding: '6px 9px', fontSize: 11 }}
+                      />
+                      <button
+                        type="button"
+                        onClick={triggerGlobalKeywordInSim}
+                        style={{
+                          padding: '6px 11px',
+                          borderRadius: 7,
+                          background: 'var(--card-bg)',
+                          border: '1px solid var(--input-border)',
+                          color: 'var(--foreground)',
+                          fontSize: 10,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Tetikle
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
-
-            {/* ── TAB 3: AI SYSTEM PROMPT PREVIEW ── */}
-            {rightTab === 'prompt' && (() => {
-              const previewText = buildPromptPreview(nodes, edges, fieldLabelMap)
-              return (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--foreground)' }}>📋 Üretilen AI Talimat Metni</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(previewText)
-                        showToast('📋 AI talimat metni panoya kopyalandı')
-                      }}
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: 6,
-                        background: 'var(--card-inner)',
-                        border: '1px solid var(--input-border)',
-                        color: 'var(--foreground)',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      📋 Kopyala
-                    </button>
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--foreground-3)', lineHeight: 1.45 }}>
-                    Tasarladığınız diyagram yapay zeka asistanına aşağıdaki adım adım talimat seti olarak iletilir:
-                  </div>
-                  <pre
-                    style={{
-                      flex: 1,
-                      margin: 0,
-                      padding: 12,
-                      borderRadius: 10,
-                      background: 'var(--input-bg)',
-                      border: '1px solid var(--input-border)',
-                      color: 'var(--foreground)',
-                      fontSize: 11,
-                      lineHeight: 1.55,
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word',
-                      overflowY: 'auto',
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                      boxShadow: 'var(--pc-neo-inset)',
-                    }}
-                  >
-                    {previewText}
-                  </pre>
-                </div>
-              )
-            })()}
           </div>
         </div>
       </div>

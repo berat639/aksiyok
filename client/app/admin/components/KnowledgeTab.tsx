@@ -6,7 +6,6 @@ import ConfirmModal from './ConfirmModal'
 import InfoTooltip from './ui/InfoTooltip'
 import KnowledgeDocList, { PAGE_SIZES, type SortDir, type SortKey, type ViewMode } from './knowledge/KnowledgeDocList'
 import KnowledgeDocPreview from './knowledge/KnowledgeDocPreview'
-import AddressDirectionsCard from './knowledge/AddressDirectionsCard'
 import { useBackdropDismiss } from '../../../hooks/useBackdropDismiss'
 import { PhoneMaskedInput, normalizeTrPhone } from '@/lib/phone-mask'
 import { TERM_LABELS } from '@/lib/ui-glossary'
@@ -286,6 +285,7 @@ type ConfirmState =
   | { kind: 'bulkDelete' }
   | { kind: 'category'; cat: CategoryDef }
   | { kind: 'reindex' }
+  | { kind: 'switchDirection'; next: 'inbound' | 'outbound' | 'web' | 'whatsapp' }
 
 const URL_KEYS = ['kb_q', 'kb_cat', 'kb_dir', 'kb_sort', 'kb_order', 'kb_page', 'kb_size'] as const
 
@@ -362,6 +362,19 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
 
   const [outboundCallerId, setOutboundCallerId] = useState('08503096119')
   const [flowDirection, setFlowDirection] = useState<'inbound' | 'outbound' | 'web' | 'whatsapp'>('inbound')
+  const [flowDirty, setFlowDirty] = useState(false)
+
+  const requestFlowDirectionChange = useCallback(
+    (next: 'inbound' | 'outbound' | 'web' | 'whatsapp') => {
+      if (next === flowDirection) return
+      if (flowDirty) {
+        setConfirm({ kind: 'switchDirection', next })
+        return
+      }
+      setFlowDirection(next)
+    },
+    [flowDirection, flowDirty],
+  )
 
   const whatsappStatus = useWhatsAppAvailability(flowDirection === 'whatsapp')
   const whatsappLocked = flowDirection === 'whatsapp' && whatsappStatus !== 'connected'
@@ -687,6 +700,17 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
       case 'bulkDelete': return { title: 'Seçili belgeleri sil', message: `${selected.size} belge kalıcı olarak silinecek. Devam edilsin mi?`, variant: 'danger' as const, confirmText: 'Evet, sil', run: () => removeDocs([...selected]) }
       case 'category': return { title: 'Kategoriyi sil', message: `“${confirm.cat.label}” kategorisi silinecek. Bağlı belgeler “Genel” kategorisine taşınır.`, variant: 'danger' as const, confirmText: 'Evet, sil', run: () => deleteCategory(confirm.cat) }
       case 'reindex': return { title: 'Belgeleri yeniden işle', message: `${docs.length} belgenin tamamı bilgi bankasına yeniden işlenecek. Değişmeyen belgeler atlanır. Devam edilsin mi?`, variant: 'primary' as const, confirmText: 'Yeniden işle', run: handleReindex }
+      case 'switchDirection':
+        return {
+          title: 'Kaydedilmemiş Akış Değişiklikleri',
+          message: 'Bu kanaldaki konuşma akışında kaydedilmemiş değişiklikler var. Kanalı değiştirirseniz kaydedilmemiş düzenlemeler silinecektir. Devam etmek istiyor musunuz?',
+          variant: 'danger' as const,
+          confirmText: 'Kaydetmeden Değiştir',
+          run: () => {
+            setFlowDirty(false)
+            setFlowDirection(confirm.next)
+          },
+        }
     }
   })()
 
@@ -793,7 +817,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
             <div className={`${d.card} ${s.state}`}>
               <div style={{ fontSize: 36 }}>🧠</div>
               <div className={s.stateTitle}>Bilgi bankanız henüz boş</div>
-              <div>Yapay zeka asistanın hastalara doğru bilgi verebilmesi için ilk belgeyi ekleyin.</div>
+              <div>Yapay zeka asistanın müşterilere doğru bilgi verebilmesi için ilk belgeyi ekleyin.</div>
               <button type="button" className={d.btnPrimary} onClick={() => setModal({ open: true, doc: null })}>+ İlk Belgeyi Ekle</button>
             </div>
           ) : filtered.length === 0 ? (
@@ -820,7 +844,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
             onToast={showToast}
             whatsappLockNotice={whatsappLocked ? whatsappNotice : undefined}
             activeDirection={flowDirection}
-            onDirectionChange={setFlowDirection}
+            onDirectionChange={requestFlowDirectionChange}
           />
         </div>
       </div>
@@ -832,9 +856,8 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
             <h3 className={s.h3}>🔀 Konuşma Akışı Senaryoları</h3>
             <p className={s.sub}>Yapay zekanın görüşme esnasında soracağı soruları, kontrolleri ve randevu adımlarını görsel olarak tasarlayın</p>
           </div>
-          <Segment value={flowDirection} onChange={setFlowDirection} label="Akış türü" options={flowOptions} />
+          <Segment value={flowDirection} onChange={requestFlowDirectionChange} label="Akış türü" options={flowOptions} />
         </div>
-        <AddressDirectionsCard onToast={showToast} />
         {whatsappLocked ? (
           <div className={s.lockedFlow}>
             <div className={s.row} aria-label="WhatsApp akış işlemleri">
@@ -853,18 +876,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
             </div>
           </div>
         ) : (
-          <>
-            <div className={s.flowNotice}>
-              {flowDirection === 'inbound'
-                ? '📞 Şu an Telefon (Santral) Gelen Arama akışı düzenleniyor — arayan numara (CallerID) otomatik algılanır, santral dahiliye aktarım ve randevu adımları paralel çalışır.'
-                : flowDirection === 'outbound'
-                ? '📤 Şu an Telefon (Santral) Giden Arama akışı düzenleniyor — asistanın yaptığı dış arama, memnuniyet anketi ve takip senaryosu.'
-                : flowDirection === 'web'
-                ? '🌐 Şu an Web Sesli Asistan akışı düzenleniyor — telefon santralinden bağımsız olarak tarayıcı üzerinden en kısa yoldan randevu ve bilgi veren paralel akış.'
-                : '💬 Şu an WhatsApp asistan akışı düzenleniyor — WhatsApp üzerinden gelen hasta mesajlarında uygulanacak konuşma akışı.'}
-            </div>
-            <FlowBuilder key={flowDirection} direction={flowDirection} />
-          </>
+          <FlowBuilder key={flowDirection} direction={flowDirection} onDirtyChange={setFlowDirty} />
         )}
       </div>
 
@@ -899,7 +911,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
             <div className={s.label}>
               Hedef telefon numarası
               <InfoTooltip title="Arama bilgileri">
-                Arama şu ayarlarla başlar: çıkış numarası {outboundCallerId ? `0 (${outboundCallerId.slice(1, 4)}) ${outboundCallerId.slice(4, 7)} ${outboundCallerId.slice(7, 9)} ${outboundCallerId.slice(9, 11)}` : '—'}, akış “giden arama akışı (anket ve takip)”, açılış cümlesi “giden arama karşılama mesajı”. Hastanın asistan arama izni olması gerekir.
+                Arama şu ayarlarla başlar: çıkış numarası {outboundCallerId ? `0 (${outboundCallerId.slice(1, 4)}) ${outboundCallerId.slice(4, 7)} ${outboundCallerId.slice(7, 9)} ${outboundCallerId.slice(9, 11)}` : '—'}, akış “giden arama akışı (anket ve takip)”, açılış cümlesi “giden arama karşılama mesajı”. Aranan kişinin asistan arama izni olması gerekir.
               </InfoTooltip>
             </div>
             <PhoneMaskedInput value={callPhone} onValueChange={v => { setCallPhone(v); setCallErrors({}) }} placeholder="0 (5XX) XXX XX XX" className={`${d.input} ${callErrors.phone ? s.inputError : ''}`} />

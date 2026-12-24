@@ -222,4 +222,54 @@ describe('flow-path-summary', () => {
     expect(JSON.stringify(sum)).not.toContain('____kayitli')
     expect(JSON.stringify(sum)).not.toContain('existsInTable')
   })
+
+  it('görselden oku ve tabloda ara adımını ve bağlı koşul dallarını Türkçe özetler', () => {
+    const nodes: FlowNodeLike[] = [
+      start,
+      act('main_end', { action: 'end_call' }),
+      act('img_lookup', {
+        action: 'lookup_whatsapp_image',
+        eventTrigger: 'on_whatsapp_image',
+        targetTableName: 'Stok',
+        targetColumnNames: ['Stok Kodu', 'Barkod'],
+      }),
+      cond('c_img', {
+        conditionField: 'image.matched',
+        operator: 'equals',
+        conditionValue: 'true',
+      }),
+      act('a_found', { action: 'send_wa_message', message: 'Ürün mevcut.' }),
+      act('a_miss', { action: 'send_wa_message', message: 'Ürün bulunamadı.' }),
+    ]
+    const edges = [
+      edge('s', 'main_end'),
+      edge('img_lookup', 'c_img'),
+      edge('c_img', 'a_found', 'true'),
+      edge('c_img', 'a_miss', 'false'),
+    ]
+
+    const sum = summarizeFlow(nodes, edges)
+    expect(sum.img_lookup.reachable).toBe(true)
+    expect(sum.img_lookup.does).toContain('Stok')
+    expect(sum.img_lookup.does).toContain('Stok Kodu, Barkod')
+    expect(sum.img_lookup.when[0]).toContain('WhatsApp üzerinden görsel gönderildiğinde')
+    expect(sum.c_img.reachable).toBe(true)
+    expect(sum.a_found.reachable).toBe(true)
+    expect(sum.a_found.when[0]).toContain('Görsel · Eşleşen kayıt bulundu mu? Evet')
+    expect(sum.a_miss.when[0]).toContain('Görsel · Eşleşen kayıt bulundu mu? Hayır')
+    expect(JSON.stringify(sum)).not.toContain('image.matched')
+    expect(JSON.stringify(sum)).not.toContain('lookup_whatsapp_image')
+
+    // Yaprak (çıkışsız) görsel okuma adımında gereksiz uyarı çıkmamalı
+    const leafSum = summarizeFlow([start, act('img_only', { action: 'lookup_whatsapp_image', targetTableName: 'Stok' })], [])
+    expect(leafSum.img_only.reachable).toBe(true)
+    expect(leafSum.img_only.warnings).toEqual([])
+  })
+
+  it('çizgi akış modu (Serbest / Sıkı) değişince grafik parmak izi güncellenir', () => {
+    const nodes: FlowNodeLike[] = [start, act('a1')]
+    const freeHash = flowGraphHash(nodes, [{ source: 's', target: 'a1', data: { flowMode: 'free' } }])
+    const strictHash = flowGraphHash(nodes, [{ source: 's', target: 'a1', data: { flowMode: 'strict', strictMessage: 'Önce bunu tamamlayalım' } }])
+    expect(freeHash).not.toBe(strictHash)
+  })
 })

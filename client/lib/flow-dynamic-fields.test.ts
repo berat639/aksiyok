@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { DynamicTableDef } from '@/app/admin/components/dynamic-tables/types'
 import {
   DYNAMIC_TABLE_ROW_EXISTS_COL_ID,
+  VIRTUAL_WHATSAPP_IMAGE_MATCHED_COL_ID,
+  VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID,
+  VIRTUAL_WHATSAPP_IMAGE_TABLE,
+  VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
   applyDynamicColumnToFieldData,
   buildBooleanFieldSet,
   buildDynamicFieldKey,
@@ -9,14 +13,17 @@ import {
   buildDynamicTableExistsKey,
   buildFieldLabelMap,
   evaluateLocalConditionNode,
+  findSelectableFlowTable,
   formatDynamicColumnDisplayLabel,
   formatDynamicTableIcon,
   getOperatorsForFieldKind,
+  getSelectableFlowTables,
   getDynamicTemplateOptions,
   inferClinicDynamicProfile,
   inferConditionFieldKind,
   mapDynamicColumnToFlowField,
   parseComparableNumberOrDate,
+  rebindLegacyNodesToDynamicTables,
   resolveDynamicColumnMeta,
   sanitizeFlowSlug,
 } from './flow-dynamic-fields'
@@ -590,5 +597,50 @@ describe('flow-dynamic-fields', () => {
         },
       ),
     ).toBe(true)
+  })
+
+  it('WhatsApp görsel okuma sanal tablosunu koşul ve etiket haritalarına Türkçe bağlar', () => {
+    const tablesWithoutImg = getSelectableFlowTables(SAMPLE_TABLES, true, false)
+    expect(tablesWithoutImg.some(t => t.id === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID)).toBe(false)
+
+    const tablesWithImg = getSelectableFlowTables(SAMPLE_TABLES, true, true)
+    expect(tablesWithImg.some(t => t.id === VIRTUAL_WHATSAPP_IMAGE_TABLE_ID)).toBe(true)
+    expect(findSelectableFlowTable(VIRTUAL_WHATSAPP_IMAGE_TABLE_ID, SAMPLE_TABLES)?.id).toBe(VIRTUAL_WHATSAPP_IMAGE_TABLE_ID)
+
+    const matchedCol = VIRTUAL_WHATSAPP_IMAGE_TABLE.columns.find(c => c.id === VIRTUAL_WHATSAPP_IMAGE_MATCHED_COL_ID)!
+    const mappedMatched = mapDynamicColumnToFlowField(VIRTUAL_WHATSAPP_IMAGE_TABLE, matchedCol)
+    expect(mappedMatched.fieldName).toBe('image.matched')
+    expect(mappedMatched.fieldType).toBe('boolean')
+    expect(mappedMatched.label).toBe('Görsel · Eşleşen kayıt bulundu mu?')
+
+    const resolvedTable = resolveDynamicColumnMeta('image.matchedTable', SAMPLE_TABLES)
+    expect(resolvedTable?.table.id).toBe(VIRTUAL_WHATSAPP_IMAGE_TABLE_ID)
+    expect(resolvedTable?.column.id).toBe(VIRTUAL_WHATSAPP_IMAGE_MATCHED_TABLE_COL_ID)
+
+    const labelMap = buildFieldLabelMap([], SAMPLE_TABLES)
+    expect(labelMap['image.matched']).toBe('Görsel · Eşleşen kayıt bulundu mu?')
+    expect(labelMap['image.readText']).toBe('Görsel · Okunan yazı / kod')
+    expect(buildBooleanFieldSet([], SAMPLE_TABLES).has('image.matched')).toBe(true)
+    expect(inferConditionFieldKind({ field: 'image.readable' })).toBe('boolean')
+
+    // rebindLegacyNodesToDynamicTables görsel okuma koşullarını bozmamalı
+    const rebound = rebindLegacyNodesToDynamicTables(
+      [
+        {
+          id: 'c_img',
+          type: 'conditionNode',
+          data: {
+            conditionField: 'image.matched',
+            operator: 'equals',
+            conditionValue: 'true',
+            sourceTableId: VIRTUAL_WHATSAPP_IMAGE_TABLE_ID,
+            sourceColumnId: VIRTUAL_WHATSAPP_IMAGE_MATCHED_COL_ID,
+          },
+        },
+      ],
+      SAMPLE_TABLES,
+    )
+    expect(rebound.changed).toBe(false)
+    expect(rebound.nodes[0].data?.conditionField).toBe('image.matched')
   })
 })

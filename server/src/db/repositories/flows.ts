@@ -51,6 +51,7 @@ export type FlowEventTrigger =
   | 'on_transfer_fail'
   | 'on_call_end'
   | 'on_whatsapp_message'
+  | 'on_whatsapp_image'
 
 export interface FlowNode {
   id: string
@@ -87,6 +88,11 @@ export interface FlowNode {
     targetTableId?: string
     targetTableSlug?: string
     targetTableName?: string
+    targetColumnIds?: string[]
+    targetColumnNames?: string[]
+    imageReadHint?: string
+    imageFoundReply?: string
+    imageNotFoundReply?: string
     message?: string
     repeatable?: boolean
     clearFieldsOnEnter?: string[]
@@ -194,12 +200,49 @@ export function resetStockRepeatFields(node: FlowNode, fields: Record<string, un
   }
 }
 
+export type FlowEdgeMode = 'free' | 'strict'
+
+export const DEFAULT_STRICT_EDGE_MESSAGE =
+  'Önce bu adımı tamamlayalım, ardından diğer sorularınızı memnuniyetle yanıtlayayım.'
+
 export interface FlowEdge {
   id: string
   source: string
   target: string
   sourceHandle?: string
   label?: string
+  flowMode?: FlowEdgeMode
+  strictMessage?: string
+  data?: {
+    flowMode?: FlowEdgeMode
+    strictMessage?: string
+  }
+}
+
+export function resolveEdgeFlowMode(edge?: FlowEdge | null): FlowEdgeMode {
+  const mode = edge?.flowMode ?? edge?.data?.flowMode
+  return mode === 'strict' ? 'strict' : 'free'
+}
+
+export function resolveEdgeStrictMessage(edge?: FlowEdge | null): string | undefined {
+  if (resolveEdgeFlowMode(edge) !== 'strict') return undefined
+  const raw = String(edge?.strictMessage ?? edge?.data?.strictMessage ?? '').trim()
+  return raw || undefined
+}
+
+export function flowHasStrictEdges(edges?: FlowEdge[] | null): boolean {
+  return Array.isArray(edges) && edges.some(e => resolveEdgeFlowMode(e) === 'strict')
+}
+
+export function formatEdgeModeDirective(edge?: FlowEdge | null, includeFreeNote = false): string {
+  if (resolveEdgeFlowMode(edge) === 'strict') {
+    const guide = resolveEdgeStrictMessage(edge) || DEFAULT_STRICT_EDGE_MESSAGE
+    return `[SIKI KONUŞMA MODU]: Bu adım tamamlanana kadar başka konuya geçilmesine izin verme; bilgi tabanı veya konu dışı soruları bu adım bitene kadar ertele. Müşteri başka konuya saparsa şu şekilde nazikçe bu adıma geri yönlendir: "${guide}" (Müşteri işlemden açıkça vazgeçtiğini belirtirse veya üst üste 2 kez ısrar ederse kilitlemeden kısaca yanıt ver.)`
+  }
+  if (includeFreeNote) {
+    return '[SERBEST KONUŞMA MODU]: Müşteri bilgi tabanı veya yüklenen belgelerle ilgili farklı bir soru sorarsa önce rahatça yanıtla, ardından sohbeti doğal biçimde bu adımdan sürdür.'
+  }
+  return ''
 }
 
 export interface ConversationFlow {
@@ -955,8 +998,9 @@ export function flowToPromptText(flow: ConversationFlow): string {
 
   let step = 1
   const visited = new Set<string>()
+  const hasStrict = flowHasStrictEdges(flow.edges)
 
-  function traverse(nodeId: string, indent: number, pathVisited: Set<string> = new Set()) {
+  function traverse(nodeId: string, indent: number, pathVisited: Set<string> = new Set(), incomingEdge?: FlowEdge) {
     if (step > 80) return
     const node = nodeMap.get(nodeId)
     if (!node) return
@@ -970,6 +1014,7 @@ export function flowToPromptText(flow: ConversationFlow): string {
     visited.add(nodeId)
     const nextPath = new Set(pathVisited)
     nextPath.add(nodeId)
+    const edgeDirective = incomingEdge ? formatEdgeModeDirective(incomingEdge, hasStrict) : ''
 
     switch (node.type) {
       case 'START':
@@ -993,6 +1038,7 @@ export function flowToPromptText(flow: ConversationFlow): string {
           : ` — "${node.data.label || node.data.fieldName}" bilgisini doğal bir Türkçe soruyla iste.`
         lines.push(`${prefix}${step}. "${readableField}" bilgisini sor${node.data.required ? ' (zorunlu)' : ''}${questionHint}`)
         lines.push(`${prefix}   ↳ Müşterinin konuşmasını ve cevabını bekle; cevap almadan sıradaki adıma geçme.`)
+        if (edgeDirective) lines.push(`${prefix}   ↳ ${edgeDirective}`)
         step++
         break
       }
@@ -1027,11 +1073,11 @@ export function flowToPromptText(flow: ConversationFlow): string {
         const falseEdge = edges.find(e => e.sourceHandle === 'false')
         if (trueEdge) {
           lines.push(`${prefix}  - Evet (Yeşil Yol):`)
-          traverse(trueEdge.target, indent + 2, nextPath)
+          traverse(trueEdge.target, indent + 2, nextPath, trueEdge)
         }
         if (falseEdge) {
           lines.push(`${prefix}  - Hayır (Kırmızı Yol):`)
-          traverse(falseEdge.target, indent + 2, nextPath)
+          traverse(falseEdge.target, indent + 2, nextPath, falseEdge)
         }
         return
       }
@@ -1075,6 +1121,7 @@ export function flowToPromptText(flow: ConversationFlow): string {
         } else {
           lines.push(`${prefix}${step}. RANDEVU OLUŞTUR: Toplanan bilgilerle randevuOlustur aracını çağır.`)
         }
+        if (edgeDirective) lines.push(`${prefix}   ↳ ${edgeDirective}`)
         step++
         break
       }
@@ -1088,7 +1135,7 @@ export function flowToPromptText(flow: ConversationFlow): string {
 
     const edges = edgeMap.get(nodeId) || []
     for (const e of edges) {
-      traverse(e.target, indent, nextPath)
+      traverse(e.target, indent, nextPath, e)
     }
   }
 
@@ -1152,11 +1199,35 @@ export function flowToPromptText(flow: ConversationFlow): string {
     )
   }
 
+  const imageLookupNode = flow.nodes.find(
+    n => n.type === 'ACTION' && (n.data as Record<string, unknown>)?.action === 'lookup_whatsapp_image',
+  )
+  if (imageLookupNode) {
+    const d = imageLookupNode.data as Record<string, unknown>
+    const tableDesc = typeof d.targetTableName === 'string' && d.targetTableName.trim()
+      ? `"${d.targetTableName.trim()}" tablosunda`
+      : 'işletmenin veri tablolarında'
+    const colNames = Array.isArray(d.targetColumnNames)
+      ? d.targetColumnNames.map(c => String(c || '').trim()).filter(Boolean)
+      : []
+    const colDesc = colNames.length > 0 ? ` (${colNames.join(', ')} sütunlarında)` : ''
+    const foundHint = typeof d.imageFoundReply === 'string' && d.imageFoundReply.trim()
+      ? `\n- Kayıt bulunursa: ${d.imageFoundReply.trim()}`
+      : ''
+    const notFoundHint = typeof d.imageNotFoundReply === 'string' && d.imageNotFoundReply.trim()
+      ? `\n- Kayıt bulunamazsa: ${d.imageNotFoundReply.trim()}`
+      : ''
+    lines.push(
+      `\n📷 WHATSAPP GÖRSELDEN OKU VE TABLODA ARA:
+- Müşteri WhatsApp üzerinden fotoğraf gönderdiğinde görseldeki yazı/kodlar okunur ve ${tableDesc}${colDesc} eşleştirilir. Yalnızca canlı tablo eşleşmelerindeki gerçek verileri paylaş; bilgi uydurma.${foundHint}${notFoundHint}`,
+    )
+  }
+
   const unvisitedRoots = flow.nodes.filter(
     n =>
       !visited.has(n.id) &&
       !flow.edges.some(e => e.target === n.id) &&
-      !(n.type === 'ACTION' && ((n.data as any).action === 'send_web_location' || (n.data as any).action === 'send_whatsapp_location' || (n.data as any).triggerKeywords || (n.data as any).eventTrigger)),
+      !(n.type === 'ACTION' && ((n.data as any).action === 'send_web_location' || (n.data as any).action === 'send_whatsapp_location' || (n.data as any).action === 'lookup_whatsapp_image' || (n.data as any).triggerKeywords || (n.data as any).eventTrigger)),
   )
   for (const root of unvisitedRoots) {
     if (root.type !== 'END') {
