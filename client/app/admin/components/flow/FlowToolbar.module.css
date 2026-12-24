@@ -1,0 +1,297 @@
+/* Akış Tasarımcısı üst araç çubuğu — Tek satır, 3 bölgeli, Clay/Neo (opak, blur yok, çift tema). */
+
+.toolbar {
+  position: relative;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1px solid var(--input-border);
+  border-radius: 12px;
+  background: var(--card-inner);
+  box-shadow: var(--pc-neo-subcard);
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.divider {
+  width: 1px;
+  height: 20px;
+  flex-shrink: 0;
+  background: var(--input-border);
+}
+
+/* Durum rozetleri */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--pc-border);
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.channelPill {
+  composes: pill;
+  border-color: var(--pc-border);
+  background: var(--pc-tint);
+  color: var(--pc-tint-fg);
+  box-shadow: var(--pc-clay-pale);
+}
+
+.statusOk {
+  composes: pill;
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #15803d;
+}
+:global([data-theme="dark"]) .statusOk {
+  border-color: #059669;
+  background: #0b2e20;
+  color: #34d399;
+}
+
+.statusWarn {
+  composes: pill;
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+}
+:global([data-theme="dark"]) .statusWarn {
+  border-color: #b45309;
+  background: #3a2508;
+  color: #fcd34d;
+}
+
+.statusErr {
+  composes: pill;
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+:global([data-theme="dark"]) .statusErr {
+  border-color: #b91c1c;
+  background: #3a1217;
+  color: #fca5a5;
+}
+
+.dirtyPill {
+  composes: pill;
+  border-color: var(--flow-info-border);
+  background: var(--flow-info-bg);
+  color: var(--flow-info-text);
+}
+
+.dirtyDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2563eb;
+  flex-shrink: 0;
+}
+:global([data-theme="dark"]) .dirtyDot {
+  background: #60a5fa;
+}
+
+/* Geri / İleri birleşik grubu */
+.historyGroup {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--input-border);
+  border-radius: 9px;
+  background: var(--card-bg);
+  box-shadow: var(--pc-clay-btn);
+  overflow: hidden;
+}
+
+.historyBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  background: var(--card-bg);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.historyBtn + .historyBtn {
+  border-left: 1px solid var(--input-border);
+}
+.historyBtn:hover:not(:disabled) {
+  background: var(--pc-tint);
+  color: var(--pc-tint-fg);
+}
+.historyBtn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Standart 32px araç çubuğu butonları */
+.toolBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--input-border);
+  border-radius: 9px;
+  background: var(--card-bg);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--pc-clay-btn);
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+.toolBtn:hover:not(:disabled) {
+  border-color: var(--pc-blue);
+  background: var(--pc-tint);
+  color: var(--pc-tint-fg);
+}
+.toolBtn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--pc-neo-inset);
+}
+.toolBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.iconBtn {
+  composes: toolBtn;
+  width: 32px;
+  padding: 0;
+}
+
+.dangerBtn {
+  composes: toolBtn;
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.dangerBtn:hover:not(:disabled) {
+  border-color: #dc2626;
+  background: #fee2e2;
+  color: #991b1b;
+}
+:global([data-theme="dark"]) .dangerBtn {
+  border-color: #b91c1c;
+  background: #3a1217;
+  color: #fca5a5;
+}
+:global([data-theme="dark"]) .dangerBtn:hover:not(:disabled) {
+  border-color: #ef4444;
+  background: #4c171d;
+  color: #fecaca;
+}
+
+.templateSelect {
+  width: 164px;
+  max-width: 164px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--input-border);
+  border-radius: 9px;
+  background: var(--card-bg);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  outline: none;
+  box-shadow: var(--pc-clay-btn);
+  transition: border-color 0.14s ease;
+}
+.templateSelect:hover,
+.templateSelect:focus {
+  border-color: var(--pc-blue);
+}
+
+/* Tek birincil eylem: Değişiklikleri Kaydet */
+.saveBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid #1d4ed8;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--pc-clay-primary);
+  transition: filter 0.14s ease, transform 0.1s ease;
+}
+.saveBtn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.saveBtn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.saveBtn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.saveBtn,
+.saveBtn *,
+.saveBtn svg,
+:global([data-theme="light"]) .saveBtn,
+:global([data-theme="light"]) .saveBtn *,
+:global([data-theme="light"] .admin-content) .saveBtn,
+:global([data-theme="light"] .admin-content) .saveBtn * {
+  color: #ffffff !important;
+}
+
+.spin {
+  animation: flowSpin 0.8s linear infinite;
+}
+
+@keyframes flowSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+

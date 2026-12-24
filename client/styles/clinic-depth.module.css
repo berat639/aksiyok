@@ -4,8 +4,8 @@
 .input { width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--foreground); font: inherit; box-shadow: var(--pc-neo-inset); outline: none; transition: border-color .15s ease; }
 .input:focus { border-color: var(--pc-blue); }
 .input::placeholder { color: var(--pc-muted); }
-.segmentTrack { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--input-border); border-radius: 10px; background: var(--input-bg); box-shadow: var(--pc-neo-inset); }
-.segment { min-height: 28px; padding: 4px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--card-bg); color: var(--foreground-2); font: inherit; font-weight: 600; cursor: pointer; box-shadow: var(--pc-clay-btn); transition: transform .1s ease, color .15s ease; }
+.segmentTrack { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border: 1px solid var(--input-border); border-radius: 10px; background: var(--input-bg); box-shadow: var(--pc-neo-inset); }
+.segment { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 4px 12px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--card-bg); color: var(--foreground-2); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; box-shadow: var(--pc-clay-btn); transition: transform .1s ease, color .15s ease; }
 .segment:hover { color: var(--foreground); }
 .segmentActive { composes: segment; border-color: #1d4ed8; background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; box-shadow: var(--pc-clay-primary); }
 .segmentActive:hover { color: #ffffff; }

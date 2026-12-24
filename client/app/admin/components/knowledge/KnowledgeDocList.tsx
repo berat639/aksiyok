@@ -1,9 +1,9 @@
 'use client'
-import type { KnowledgeDoc, CategoryDef } from '../KnowledgeTab'
+import type { KnowledgeDoc } from '../KnowledgeTab'
 import d from '../../../../styles/clinic-depth.module.css'
 import s from './KnowledgeTab.module.css'
 
-export type SortKey = 'title' | 'category' | 'updatedAt' | 'active'
+export type SortKey = 'title' | 'updatedAt' | 'active'
 export type SortDir = 'asc' | 'desc'
 export type ViewMode = 'list' | 'cards'
 export const PAGE_SIZES = [15, 30, 50] as const
@@ -17,19 +17,9 @@ export function fmtDate(value: string): string {
   }
 }
 
-export function DocBadges({ doc, category }: { doc: KnowledgeDoc; category?: CategoryDef }) {
-  return (
-    <span className={d.badge}>
-      <span className={s.dot} style={{ background: category?.color ?? '#60a5fa' }} />
-      {category ? `${category.icon} ${category.label}` : doc.category}
-    </span>
-  )
-}
-
 interface Props {
   docs: KnowledgeDoc[]
   total: number
-  categories: CategoryDef[]
   view: ViewMode
   sortKey: SortKey
   sortDir: SortDir
@@ -50,7 +40,6 @@ interface Props {
 
 export default function KnowledgeDocList(p: Props) {
   const pages = Math.max(1, Math.ceil(p.total / p.pageSize))
-  const catOf = (slug: string) => p.categories.find(c => c.slug === slug)
   const pageIds = p.docs.map(x => x.id)
   const allOn = pageIds.length > 0 && pageIds.every(id => p.selected.has(id))
   const arrow = (key: SortKey) => (p.sortKey === key ? (p.sortDir === 'asc' ? '▲' : '▼') : '')
@@ -96,10 +85,11 @@ export default function KnowledgeDocList(p: Props) {
                 <div className={`${s.title} ${doc.active ? '' : s.titleInactive}`} style={{ whiteSpace: 'normal' }}>{doc.title}</div>
                 {switchBtn(doc)}
               </div>
-              <div className={s.row}>
-                <DocBadges doc={doc} category={catOf(doc.category)} />
-                {!doc.active && <span className={s.badgeOff}>Pasif</span>}
-              </div>
+              {!doc.active && (
+                <div className={s.row}>
+                  <span className={s.badgeOff}>Pasif</span>
+                </div>
+              )}
               <p className={s.docCardBody}>{doc.content}</p>
               <div className={s.docCardFoot}>
                 {doc.embeddedAt ? <span className={s.badgeOk}>İşlendi</span> : <span className={s.badgeWarn}>İşlenmedi</span>}
@@ -121,33 +111,26 @@ export default function KnowledgeDocList(p: Props) {
       <div className={s.listHead}>
         <input type="checkbox" className={s.checkbox} checked={allOn} onChange={e => p.onToggleAll(pageIds, e.target.checked)} aria-label="Sayfadaki tüm belgeleri seç" />
         <button type="button" className={s.sortBtn} onClick={() => p.onSort('title')}>Başlık {arrow('title')}</button>
-        <button type="button" className={`${s.sortBtn} ${s.hideNarrow}`} onClick={() => p.onSort('category')}>Kategori {arrow('category')}</button>
         <button type="button" className={s.sortBtn} onClick={() => p.onSort('active')} title="Duruma göre sırala">Durum {arrow('active')}</button>
         <button type="button" className={s.sortBtn} style={{ justifyContent: 'flex-end' }} onClick={() => p.onSort('updatedAt')}>Güncelleme {arrow('updatedAt')}</button>
       </div>
-      {p.docs.map(doc => {
-        const cat = catOf(doc.category)
-        return (
-          <div key={doc.id} className={`${s.listRow} ${p.selected.has(doc.id) ? s.rowSelected : ''}`} onClick={() => p.onOpen(doc)}>
-            <input type="checkbox" className={s.checkbox} checked={p.selected.has(doc.id)} onClick={e => e.stopPropagation()} onChange={() => p.onToggleSelect(doc.id)} aria-label={`${doc.title} seç`} />
-            <div className={s.titleCell}>
-              <span className={`${s.title} ${doc.active ? '' : s.titleInactive}`} title={doc.title}>{doc.title}</span>
-              <span className={s.meta}>
-                {!doc.active && 'Pasif · '}
-                {doc.embeddedAt ? 'Bilgi bankasında' : 'Bilgi bankasına işlenmedi'}
-              </span>
-            </div>
-            <div className={`${s.badgeCell} ${s.hideNarrow}`}>
-              <span className={d.badge}><span className={s.dot} style={{ background: cat?.color ?? '#60a5fa' }} />{cat ? `${cat.icon} ${cat.label}` : doc.category}</span>
-            </div>
-            <div>{switchBtn(doc)}</div>
-            <div className={s.actions} onClick={e => e.stopPropagation()}>
-              <button type="button" className={s.btnIcon} onClick={() => p.onEdit(doc)} aria-label="Düzenle" title="Düzenle">✏️</button>
-              <button type="button" className={s.btnIconDanger} onClick={() => p.onDelete(doc)} aria-label="Sil" title="Sil">🗑</button>
-            </div>
+      {p.docs.map(doc => (
+        <div key={doc.id} className={`${s.listRow} ${p.selected.has(doc.id) ? s.rowSelected : ''}`} onClick={() => p.onOpen(doc)}>
+          <input type="checkbox" className={s.checkbox} checked={p.selected.has(doc.id)} onClick={e => e.stopPropagation()} onChange={() => p.onToggleSelect(doc.id)} aria-label={`${doc.title} seç`} />
+          <div className={s.titleCell}>
+            <span className={`${s.title} ${doc.active ? '' : s.titleInactive}`} title={doc.title}>{doc.title}</span>
+            <span className={s.meta}>
+              {!doc.active && 'Pasif · '}
+              {doc.embeddedAt ? 'Bilgi bankasında' : 'Bilgi bankasına işlenmedi'}
+            </span>
           </div>
-        )
-      })}
+          <div>{switchBtn(doc)}</div>
+          <div className={s.actions} onClick={e => e.stopPropagation()}>
+            <button type="button" className={s.btnIcon} onClick={() => p.onEdit(doc)} aria-label="Düzenle" title="Düzenle">✏️</button>
+            <button type="button" className={s.btnIconDanger} onClick={() => p.onDelete(doc)} aria-label="Sil" title="Sil">🗑</button>
+          </div>
+        </div>
+      ))}
       {pager(s.pagerBar)}
     </div>
   )

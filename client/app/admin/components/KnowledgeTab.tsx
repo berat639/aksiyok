@@ -1,5 +1,6 @@
 'use client'
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
+import { Globe, MessageCircle, PhoneIncoming, PhoneOutgoing, Workflow } from 'lucide-react'
 import FlowBuilder from './FlowBuilder'
 import VoiceAiSettings from './VoiceAiSettings'
 import ConfirmModal from './ConfirmModal'
@@ -10,9 +11,9 @@ import { useBackdropDismiss } from '../../../hooks/useBackdropDismiss'
 import { PhoneMaskedInput, normalizeTrPhone } from '@/lib/phone-mask'
 import { TERM_LABELS } from '@/lib/ui-glossary'
 import {
-  CATEGORY_COLORS, CATEGORY_ICONS, CATEGORY_LABEL_MAX, CONTENT_MAX, TITLE_MAX,
-  cleanContent, cleanTitle, isCompleteTrPhone, mapServerError, maskCategoryLabel, maskContent, maskTitle,
-  matchesSearch, uniqueSlug, validateContent, validateTitle,
+  CONTENT_MAX, TITLE_MAX,
+  cleanContent, cleanTitle, isCompleteTrPhone, mapServerError, maskContent, maskTitle,
+  matchesSearch, validateContent, validateTitle,
   type CallDirection, type FieldKey,
 } from '@/lib/knowledge-input-rules'
 import d from '../../../styles/clinic-depth.module.css'
@@ -92,12 +93,30 @@ function ModalShell({ icon, title, subtitle, onClose, onSubmit, children, footer
   )
 }
 
-function Segment<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+function Segment<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T
+  options: { value: T; label: string; icon?: ReactNode; title?: string }[]
+  onChange: (v: T) => void
+  label: string
+}) {
   return (
     <div className={d.segmentTrack} role="group" aria-label={label}>
       {options.map(o => (
-        <button key={o.value} type="button" className={value === o.value ? d.segmentActive : d.segment} aria-pressed={value === o.value} onClick={() => onChange(o.value)}>
-          {o.label}
+        <button
+          key={o.value}
+          type="button"
+          title={o.title}
+          className={value === o.value ? d.segmentActive : d.segment}
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+        >
+          {o.icon}
+          <span>{o.label}</span>
         </button>
       ))}
     </div>
@@ -111,12 +130,10 @@ interface DocModalProps {
   onClose: () => void
   onSave: (data: SaveData) => Promise<{ field: FieldKey | 'form'; message: string } | null>
   saving: boolean
-  categories: CategoryDef[]
 }
 
-function DocModal({ doc, onClose, onSave, saving, categories }: DocModalProps) {
+function DocModal({ doc, onClose, onSave, saving }: DocModalProps) {
   const isEdit = !!doc?.id
-  const [category, setCategory] = useState(doc?.category || 'genel')
   const [title, setTitle] = useState(doc?.title || '')
   const [content, setContent] = useState(doc?.content || '')
   const [active, setActive] = useState(doc?.active !== false)
@@ -134,7 +151,7 @@ function DocModal({ doc, onClose, onSave, saving, categories }: DocModalProps) {
     setErrors(next)
     if (Object.keys(next).length) return
     const result = await onSave({
-      category,
+      category: doc?.category || 'genel',
       title: cleanTitle(title),
       content: cleanContent(content),
       callDirection: 'both',
@@ -161,17 +178,6 @@ function DocModal({ doc, onClose, onSave, saving, categories }: DocModalProps) {
       )}
     >
       <div className={d.subcard} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div>
-          <div className={s.label}>Kategori</div>
-          <div className={s.chipRow}>
-            {categories.map(cat => (
-              <button key={cat.slug} type="button" className={category === cat.slug ? s.chipActive : d.chip} aria-pressed={category === cat.slug} onClick={() => setCategory(cat.slug)}>
-                {cat.icon} {cat.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
         <label className={s.field}>
           <span className={s.label}>Başlık <Counter value={title.length} max={TITLE_MAX} /></span>
           <input className={`${d.input} ${errors.title ? s.inputError : ''}`} value={title} maxLength={TITLE_MAX} placeholder="Örn: Mayıs 2026 Kampanyası"
@@ -204,90 +210,15 @@ function DocModal({ doc, onClose, onSave, saving, categories }: DocModalProps) {
   )
 }
 
-// ── Category modal ────────────────────────────────────────────────────────────
-
-function CategoryModal({ categories, onClose, onCreated, onError }: {
-  categories: CategoryDef[]; onClose: () => void; onCreated: () => Promise<void>; onError: (msg: string) => void
-}) {
-  const [label, setLabel] = useState('')
-  const [icon, setIcon] = useState<string>(CATEGORY_ICONS[0])
-  const [color, setColor] = useState<string>(CATEGORY_COLORS[0])
-  const [saving, setSaving] = useState(false)
-  const [errors, setErrors] = useState<Errors>({})
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const clean = maskCategoryLabel(label).trim()
-    if (!clean) { setErrors({ label: 'Kategori adı zorunludur.' }); return }
-    setSaving(true)
-    try {
-      // Kod (slug) kullanıcıya gösterilmez; addan üretilir, çakışmada -2, -3 eklenir.
-      const slug = uniqueSlug(clean, categories.map(c => c.slug))
-      const res = await fetch('/api/admin/categories', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, label: clean, icon, color }),
-      })
-      if (res.ok) { await onCreated(); onClose(); return }
-      const data = await res.json().catch(() => ({})) as { error?: string }
-      const mapped = mapServerError(res.status, data.error || 'Kategori eklenemedi')
-      setErrors({ [mapped.field]: mapped.message })
-    } catch {
-      onError('Kategori eklenemedi')
-    }
-    setSaving(false)
-  }
-
-  return (
-    <ModalShell icon="🗂️" title="Yeni Kategori" subtitle="Belgeleri gruplamak için kategori ekleyin" onClose={onClose} onSubmit={submit}
-      footer={(
-        <>
-          <button type="button" className={d.btn} onClick={onClose} disabled={saving}>İptal</button>
-          <button type="submit" className={d.btnPrimary} disabled={saving || !label.trim()}>{saving ? 'Ekleniyor…' : 'Kategori Ekle'}</button>
-        </>
-      )}>
-      <div className={d.subcard} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <label className={s.field}>
-          <span className={s.label}>Kategori adı <Counter value={label.length} max={CATEGORY_LABEL_MAX} /></span>
-          <input className={`${d.input} ${errors.label ? s.inputError : ''}`} value={label} maxLength={CATEGORY_LABEL_MAX} placeholder="Örn: Ortodonti"
-            onChange={e => { setLabel(maskCategoryLabel(e.target.value)); setErrors({}) }} aria-invalid={!!errors.label} />
-          <FieldError message={errors.label} />
-        </label>
-        <div>
-          <div className={s.label}>Simge</div>
-          <div className={s.swatchGrid}>
-            {CATEGORY_ICONS.map(i => (
-              <button key={i} type="button" className={`${s.iconBtn} ${icon === i ? s.iconBtnOn : ''}`} aria-pressed={icon === i} onClick={() => setIcon(i)}>{i}</button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <div className={s.label}>Renk</div>
-          <div className={s.swatchGrid}>
-            {CATEGORY_COLORS.map(c => (
-              <button key={c} type="button" className={`${s.swatch} ${color === c ? s.swatchOn : ''}`} style={{ background: c }} aria-pressed={color === c} aria-label={`Renk ${c}`} onClick={() => setColor(c)} />
-            ))}
-          </div>
-        </div>
-        <div>
-          <div className={s.label}>Önizleme</div>
-          <span className={d.badge}><span className={s.dot} style={{ background: color }} />{icon} {label.trim() || 'Kategori adı'}</span>
-        </div>
-      </div>
-    </ModalShell>
-  )
-}
-
 // ── Main component ────────────────────────────────────────────────────────────
 
 type ConfirmState =
   | { kind: 'doc'; doc: KnowledgeDoc }
   | { kind: 'bulkDelete' }
-  | { kind: 'category'; cat: CategoryDef }
   | { kind: 'reindex' }
   | { kind: 'switchDirection'; next: 'inbound' | 'outbound' | 'web' | 'whatsapp' }
 
-const URL_KEYS = ['kb_q', 'kb_cat', 'kb_dir', 'kb_sort', 'kb_order', 'kb_page', 'kb_size'] as const
+const URL_KEYS = ['kb_q', 'kb_dir', 'kb_sort', 'kb_order', 'kb_page', 'kb_size'] as const
 
 type WhatsAppAvailability = 'checking' | 'connected' | 'disconnected' | 'unavailable'
 
@@ -337,7 +268,6 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
   const [reindexProgress, setReindexProgress] = useState<{ processed: number; total: number } | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [categories, setCategories] = useState<CategoryDef[]>([])
   const [modal, setModal] = useState<{ open: boolean; doc: Partial<KnowledgeDoc> | null }>({ open: false, doc: null })
   const [saving, setSaving] = useState(false)
   const [reindexing, setReindexing] = useState(false)
@@ -345,14 +275,11 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
   const [preview, setPreview] = useState<KnowledgeDoc | null>(null)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [catModalOpen, setCatModalOpen] = useState(false)
-  const [catMgmtOpen, setCatMgmtOpen] = useState(false)
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null)
 
   // Liste durumu (URL'de saklanır)
   const [searchInput, setSearchInput] = useState('')
   const [query, setQuery] = useState('')
-  const [catFilter, setCatFilter] = useState('all')
   const [sortKey, setSortKey] = useState<SortKey>('updatedAt')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [page, setPage] = useState(1)
@@ -405,9 +332,8 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
     const p = new URLSearchParams(window.location.search)
     const q = p.get('kb_q') ?? ''
     setSearchInput(q); setQuery(q)
-    setCatFilter(p.get('kb_cat') || 'all')
     const sort = p.get('kb_sort')
-    if (sort === 'title' || sort === 'category' || sort === 'updatedAt' || sort === 'active') setSortKey(sort)
+    if (sort === 'title' || sort === 'updatedAt' || sort === 'active') setSortKey(sort)
     if (p.get('kb_order') === 'asc') setSortDir('asc')
     const size = Number(p.get('kb_size'))
     if ((PAGE_SIZES as readonly number[]).includes(size)) setPageSize(size)
@@ -424,15 +350,15 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
     if (!urlReady) return
     const p = new URLSearchParams(window.location.search)
     URL_KEYS.forEach(k => p.delete(k))
+    p.delete('kb_cat')
     if (query) p.set('kb_q', query)
-    if (catFilter !== 'all') p.set('kb_cat', catFilter)
     if (sortKey !== 'updatedAt') p.set('kb_sort', sortKey)
     if (sortDir !== 'desc') p.set('kb_order', sortDir)
     if (page > 1) p.set('kb_page', String(page))
     if (pageSize !== PAGE_SIZES[0]) p.set('kb_size', String(pageSize))
     const qs = p.toString()
     window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`)
-  }, [urlReady, query, catFilter, sortKey, sortDir, page, pageSize])
+  }, [urlReady, query, sortKey, sortDir, page, pageSize])
 
   // Arama gecikmesi (300 ms)
   useEffect(() => {
@@ -449,30 +375,16 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
     setLoading(true)
     setLoadError(null)
     try {
-      const [r, catRes] = await Promise.all([fetch('/api/knowledge'), fetch('/api/admin/categories')])
+      const r = await fetch('/api/knowledge')
       if (!r.ok) {
         const result = await r.json().catch(() => ({})) as { error?: string }
         throw new Error(result.error || 'Bilgi bankası yüklenemedi')
       }
       const data = await r.json()
       const rawDocs = Array.isArray(data.docs) ? (data.docs as KnowledgeDoc[]) : []
-      setDocs(rawDocs.map(doc => {
-        const catLower = (doc.category || '').trim().toLocaleLowerCase('tr-TR')
-        return catLower === 'galeri' || catLower === 'gallery' ? { ...doc, category: 'genel' } : doc
-      }))
+      setDocs(rawDocs)
       setTotalEmbedded(data.totalEmbedded || 0)
       setNeedsReindexCount(data.needsReindex || 0)
-      if (catRes.ok) {
-        const rawCats = await catRes.json()
-        const filteredCats = Array.isArray(rawCats)
-          ? (rawCats as CategoryDef[]).filter(c => {
-              const s = (c.slug || '').trim().toLocaleLowerCase('tr-TR')
-              const l = (c.label || '').trim().toLocaleLowerCase('tr-TR')
-              return s !== 'galeri' && s !== 'gallery' && l !== 'galeri' && l !== 'gallery'
-            })
-          : []
-        setCategories(filteredCats)
-      }
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'Bilgi bankası yüklenemedi')
     }
@@ -511,27 +423,19 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
     return () => window.removeEventListener('clinic:assistant-settings-updated', onSettingsUpdated)
   }, [])
 
-  const getCat = (slug: string) => categories.find(c => c.slug === slug)
-
   // Süz → sırala → sayfala
   const filtered = useMemo(() => {
-    const rows = docs.filter(doc => {
-      const matchCat = catFilter === 'all' || doc.category === catFilter
-      const matchQ = !query || matchesSearch(`${doc.title} ${doc.content}`, query)
-      return matchCat && matchQ
-    })
+    const rows = docs.filter(doc => !query || matchesSearch(`${doc.title} ${doc.content}`, query))
     const mul = sortDir === 'asc' ? 1 : -1
     const collator = new Intl.Collator('tr-TR')
     return [...rows].sort((a, b) => {
       switch (sortKey) {
         case 'title': return collator.compare(a.title, b.title) * mul
-        case 'category': return collator.compare(getCat(a.category)?.label ?? a.category, getCat(b.category)?.label ?? b.category) * mul
         case 'active': return (Number(a.active) - Number(b.active)) * mul
         default: return (new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime()) * mul
       }
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docs, catFilter, query, sortKey, sortDir, categories])
+  }, [docs, query, sortKey, sortDir])
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const currentPage = Math.min(page, pageCount)
@@ -544,8 +448,8 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
     setPage(1)
   }
 
-  const hasFilters = !!query || catFilter !== 'all'
-  const clearFilters = () => { setSearchInput(''); setQuery(''); setCatFilter('all'); setPage(1) }
+  const hasFilters = !!query
+  const clearFilters = () => { setSearchInput(''); setQuery(''); setPage(1) }
 
   // ── CRUD ───────────────────────────────────────────────────────────────────
   const handleSave = async (data: SaveData): Promise<{ field: FieldKey | 'form'; message: string } | null> => {
@@ -656,14 +560,6 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
     setReindexProgress(null)
   }
 
-  const deleteCategory = async (cat: CategoryDef) => {
-    try {
-      const res = await fetch(`/api/admin/categories/${cat.id}`, { method: 'DELETE' })
-      if (res.ok) { if (catFilter === cat.slug) setCatFilter('all'); await load(); showToast('🗑 Kategori silindi') }
-      else showToast('Kategori silinemedi', 'error')
-    } catch { showToast('Kategori silinemedi', 'error') }
-  }
-
   // ── Dış arama ──────────────────────────────────────────────────────────────
   const handleOutboundCall = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -698,7 +594,6 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
     switch (confirm.kind) {
       case 'doc': return { title: 'Belgeyi sil', message: `“${confirm.doc.title}” belgesi kalıcı olarak silinecek. Devam edilsin mi?`, variant: 'danger' as const, confirmText: 'Evet, sil', run: () => removeDocs([confirm.doc.id]) }
       case 'bulkDelete': return { title: 'Seçili belgeleri sil', message: `${selected.size} belge kalıcı olarak silinecek. Devam edilsin mi?`, variant: 'danger' as const, confirmText: 'Evet, sil', run: () => removeDocs([...selected]) }
-      case 'category': return { title: 'Kategoriyi sil', message: `“${confirm.cat.label}” kategorisi silinecek. Bağlı belgeler “Genel” kategorisine taşınır.`, variant: 'danger' as const, confirmText: 'Evet, sil', run: () => deleteCategory(confirm.cat) }
       case 'reindex': return { title: 'Belgeleri yeniden işle', message: `${docs.length} belgenin tamamı bilgi bankasına yeniden işlenecek. Değişmeyen belgeler atlanır. Devam edilsin mi?`, variant: 'primary' as const, confirmText: 'Yeniden işle', run: handleReindex }
       case 'switchDirection':
         return {
@@ -716,10 +611,10 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
 
   // ── Render ─────────────────────────────────────────────────────────────────
   const flowOptions = [
-    { value: 'inbound' as const, label: `📞 ${TERM_LABELS.inbound} (Telefon Santral)` },
-    { value: 'outbound' as const, label: `📤 ${TERM_LABELS.outbound} (Telefon Anket)` },
-    { value: 'web' as const, label: '🌐 Web Sesli Asistan' },
-    { value: 'whatsapp' as const, label: '💬 WhatsApp Asistanı' },
+    { value: 'inbound' as const, label: TERM_LABELS.inbound, icon: <PhoneIncoming size={14} />, title: `${TERM_LABELS.inbound} (Telefon Santral)` },
+    { value: 'outbound' as const, label: TERM_LABELS.outbound, icon: <PhoneOutgoing size={14} />, title: `${TERM_LABELS.outbound} (Telefon Anket)` },
+    { value: 'web' as const, label: 'Web Asistanı', icon: <Globe size={14} />, title: 'Web Sesli Asistan' },
+    { value: 'whatsapp' as const, label: 'WhatsApp', icon: <MessageCircle size={14} />, title: 'WhatsApp Asistanı' },
   ]
 
   return (
@@ -760,33 +655,6 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
             <Segment value={view} onChange={changeView} label="Görünüm" options={[{ value: 'list', label: '☰ Liste' }, { value: 'cards', label: '▦ Kart' }]} />
           </div>
         </div>
-        <div className={s.chipRow}>
-          <span className={s.muted} style={{ fontWeight: 700, fontSize: 12 }}>Kategori:</span>
-          {[{ slug: 'all', label: 'Tümü', icon: '', color: '' }, ...categories].map(cat => (
-            <button key={cat.slug} type="button" className={catFilter === cat.slug ? s.chipActive : d.chip} aria-pressed={catFilter === cat.slug} onClick={() => { setCatFilter(cat.slug); setPage(1) }}>
-              {cat.icon} {cat.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Kategori yönetimi */}
-      <div className={d.card}>
-        <button type="button" className={s.accordion} onClick={() => setCatMgmtOpen(!catMgmtOpen)} aria-expanded={catMgmtOpen}>
-          <span>⚙️ Kategori Yönetimi</span>
-          <span style={{ transform: catMgmtOpen ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }}>▾</span>
-        </button>
-        {catMgmtOpen && (
-          <div className={s.row} style={{ marginTop: 12 }}>
-            {categories.map(cat => (
-              <span key={cat.id} className={s.catPill}>
-                <span className={s.dot} style={{ background: cat.color }} />{cat.icon} {cat.label}
-                {cat.slug !== 'genel' && <button type="button" className={s.catRemove} onClick={() => setConfirm({ kind: 'category', cat })} aria-label={`${cat.label} kategorisini sil`}>✕</button>}
-              </span>
-            ))}
-            <button type="button" className={d.btnMint} onClick={() => setCatModalOpen(true)}>+ Kategori Ekle</button>
-          </div>
-        )}
       </div>
 
       <div className={s.cols}>
@@ -828,7 +696,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
             </div>
           ) : (
             <KnowledgeDocList
-              docs={pageDocs} total={filtered.length} categories={categories} view={view}
+              docs={pageDocs} total={filtered.length} view={view}
               sortKey={sortKey} sortDir={sortDir} onSort={onSort}
               page={currentPage} pageSize={pageSize} onPage={setPage} onPageSize={n => { setPageSize(n); setPage(1) }}
               selected={selected} onToggleSelect={toggleSelect} onToggleAll={toggleAll}
@@ -853,8 +721,11 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
       <div id="whatsapp-akisi" className={`${d.card} ${s.stack}`}>
         <div className={s.spread}>
           <div>
-            <h3 className={s.h3}>🔀 Konuşma Akışı Senaryoları</h3>
-            <p className={s.sub}>Yapay zekanın görüşme esnasında soracağı soruları, kontrolleri ve randevu adımlarını görsel olarak tasarlayın</p>
+            <h3 className={s.h3}>
+              <Workflow size={16} style={{ color: 'var(--pc-blue)', flexShrink: 0 }} />
+              Konuşma Akışı Senaryoları
+            </h3>
+            <p className={s.sub}>Görüşme sorularını, koşulları ve işlemleri görsel olarak tasarlayın</p>
           </div>
           <Segment value={flowDirection} onChange={requestFlowDirectionChange} label="Akış türü" options={flowOptions} />
         </div>
@@ -883,7 +754,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
       {/* Önizleme çekmecesi */}
       {preview && (
         <KnowledgeDocPreview
-          doc={preview} category={getCat(preview.category)} toggling={togglingId === preview.id}
+          doc={preview} toggling={togglingId === preview.id}
           onClose={() => setPreview(null)}
           onEdit={doc => { setPreview(null); setModal({ open: true, doc }) }}
           onDelete={doc => setConfirm({ kind: 'doc', doc })}
@@ -892,11 +763,7 @@ export default function KnowledgeTab({ canManageWhatsApp = false }: { canManageW
       )}
 
       {modal.open && (
-        <DocModal doc={modal.doc} onClose={() => { if (!saving) setModal({ open: false, doc: null }) }} onSave={handleSave} saving={saving} categories={categories} />
-      )}
-
-      {catModalOpen && (
-        <CategoryModal categories={categories} onClose={() => setCatModalOpen(false)} onCreated={async () => { await load(); showToast('✅ Kategori eklendi') }} onError={m => showToast(m, 'error')} />
+        <DocModal doc={modal.doc} onClose={() => { if (!saving) setModal({ open: false, doc: null }) }} onSave={handleSave} saving={saving} />
       )}
 
       {callModalOpen && (

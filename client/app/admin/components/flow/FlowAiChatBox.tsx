@@ -392,25 +392,26 @@ export default function FlowAiChatBox({
         type="button"
         data-testid={`flow-ai-chat-toggle-${direction}`}
         onClick={() => setOpen(!isOpen)}
-        className={isOpen ? depth.btnPale : depth.btnPrimary}
+        className={depth.btnPale}
         style={{
-          borderRadius: 999,
-          padding: '6px 13px',
-          minHeight: 30,
-          fontSize: 11.5,
+          borderRadius: 9,
+          height: 32,
+          minHeight: 32,
+          padding: '0 11px',
+          fontSize: 12,
+          fontWeight: 700,
           display: 'inline-flex',
           alignItems: 'center',
           gap: 6,
-          boxShadow: isOpen ? 'var(--pc-clay-pale)' : 'var(--pc-clay-primary)',
-          ...(isOpen
-            ? { color: 'var(--pc-tint-fg)' }
-            : { color: '#ffffff' }),
+          whiteSpace: 'nowrap',
+          borderColor: isOpen ? '#2563eb' : undefined,
+          borderWidth: isOpen ? 1.5 : 1,
+          boxShadow: 'var(--pc-clay-pale)',
+          color: 'var(--pc-tint-fg)',
         }}
       >
-        <Sparkles size={13} color={isOpen ? 'currentColor' : '#ffffff'} />
-        <span style={isOpen ? undefined : { color: '#ffffff' }}>
-          {isOpen ? 'Sohbeti Gizle' : 'Sohbetle Akış Tasarla'}
-        </span>
+        <Sparkles size={13} color="currentColor" />
+        <span>{isOpen ? 'Sohbeti Gizle' : 'Sohbetle Tasarla'}</span>
         {messages.length > 0 && (
           <span
             style={{
@@ -418,9 +419,9 @@ export default function FlowAiChatBox({
               fontWeight: 800,
               padding: '1px 6px',
               borderRadius: 999,
-              background: isOpen ? 'var(--card-bg)' : '#1d4ed8',
-              border: `1px solid ${isOpen ? 'var(--pc-border)' : '#60a5fa'}`,
-              color: isOpen ? 'var(--pc-tint-fg)' : '#ffffff',
+              background: 'var(--card-bg)',
+              border: '1px solid var(--pc-border)',
+              color: 'var(--pc-tint-fg)',
             }}
           >
             {messages.length}

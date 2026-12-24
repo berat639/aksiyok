@@ -1,14 +1,13 @@
 'use client'
 import { useEffect } from 'react'
-import type { KnowledgeDoc, CategoryDef } from '../KnowledgeTab'
-import { DocBadges, fmtDate } from './KnowledgeDocList'
+import type { KnowledgeDoc } from '../KnowledgeTab'
+import { fmtDate } from './KnowledgeDocList'
 import InfoTooltip from '../ui/InfoTooltip'
 import d from '../../../../styles/clinic-depth.module.css'
 import s from './KnowledgeTab.module.css'
 
 interface Props {
   doc: KnowledgeDoc
-  category?: CategoryDef
   toggling: boolean
   onClose: () => void
   onEdit: (doc: KnowledgeDoc) => void
@@ -17,7 +16,7 @@ interface Props {
 }
 
 /** Sağ çekmece önizleme: Esc ile kapanır, arka plan kaydırması kilitlidir. */
-export default function KnowledgeDocPreview({ doc, category, toggling, onClose, onEdit, onDelete, onToggleActive }: Props) {
+export default function KnowledgeDocPreview({ doc, toggling, onClose, onEdit, onDelete, onToggleActive }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -35,10 +34,11 @@ export default function KnowledgeDocPreview({ doc, category, toggling, onClose, 
         <div className={s.drawerHead}>
           <div style={{ minWidth: 0 }}>
             <h2 className={s.modalTitle} style={{ wordBreak: 'break-word' }}>{doc.title}</h2>
-            <div className={s.row} style={{ marginTop: 6 }}>
-              <DocBadges doc={doc} category={category} />
-              {!doc.active && <span className={s.badgeOff}>Pasif</span>}
-            </div>
+            {!doc.active && (
+              <div className={s.row} style={{ marginTop: 6 }}>
+                <span className={s.badgeOff}>Pasif</span>
+              </div>
+            )}
           </div>
           <button type="button" className={d.btn} onClick={onClose} aria-label="Kapat">✕</button>
         </div>

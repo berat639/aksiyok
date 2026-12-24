@@ -22,7 +22,27 @@ import {
   Position,
   MarkerType,
 } from '@xyflow/react'
-import { Check, MessageCircle, Target, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Globe,
+  LayoutGrid,
+  Loader2,
+  Maximize2,
+  MessageCircle,
+  Minimize2,
+  PhoneIncoming,
+  PhoneOutgoing,
+  Redo2,
+  Save,
+  Target,
+  Trash2,
+  Undo2,
+  X,
+  XCircle,
+} from 'lucide-react'
+import tb from './flow/FlowToolbar.module.css'
 import '@xyflow/react/dist/style.css'
 import dagre from '@dagrejs/dagre'
 import { PhoneMaskedInput } from '@/lib/phone-mask'
@@ -4126,230 +4146,155 @@ export default function FlowBuilder({
       )}
 
       {/* Top Toolbar */}
-      <div
-        style={{
-          position: 'relative',
-          zIndex: 25,
-          background: 'var(--card-inner)',
-          border: '1px solid var(--input-border)',
-          borderRadius: 12,
-          padding: '10px 14px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          flexWrap: 'wrap',
-          boxShadow: 'var(--pc-neo-subcard)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--foreground)' }}>🔀 Akış Tasarımcısı</span>
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 700,
-              padding: '3px 9px',
-              borderRadius: 12,
-              background: 'var(--pc-tint)',
-              border: '1px solid var(--pc-border)',
-              color: 'var(--pc-tint-fg)',
-              boxShadow: 'var(--pc-clay-pale)',
-            }}
-          >
-            {direction === 'inbound'
-              ? '📞 Santral (Gelen Arama)'
-              : direction === 'outbound'
-              ? '📤 Santral (Giden Arama)'
-              : direction === 'web'
-              ? '🌐 Web Tarayıcı (Paralel)'
-              : '💬 WhatsApp Kanalı'}
-          </span>
+      <div className={tb.toolbar}>
+        <div className={tb.left}>
+          {isFullscreen && (
+            <span className={tb.channelPill}>
+              {direction === 'inbound' ? (
+                <>
+                  <PhoneIncoming size={13} /> Gelen Arama
+                </>
+              ) : direction === 'outbound' ? (
+                <>
+                  <PhoneOutgoing size={13} /> Giden Arama
+                </>
+              ) : direction === 'web' ? (
+                <>
+                  <Globe size={13} /> Web Asistanı
+                </>
+              ) : (
+                <>
+                  <MessageCircle size={13} /> WhatsApp
+                </>
+              )}
+            </span>
+          )}
+
           {/* Validation Status Pill */}
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 700,
-              padding: '3px 9px',
-              borderRadius: 12,
-              background: errorCount > 0 ? 'var(--flow-danger-bg)' : 'var(--flow-success-bg)',
-              border: `1px solid ${errorCount > 0 ? '#dc2626' : '#16a34a'}`,
-              color: errorCount > 0 ? '#dc2626' : '#15803d',
-            }}
-          >
-            {errorCount > 0 ? `✕ ${errorCount} Hata` : warningCount > 0 ? `⚠ ${warningCount} Uyarı` : '✓ Akış Geçerli'}
+          <span className={errorCount > 0 ? tb.statusErr : warningCount > 0 ? tb.statusWarn : tb.statusOk}>
+            {errorCount > 0 ? (
+              <>
+                <XCircle size={13} /> {errorCount} Hata
+              </>
+            ) : warningCount > 0 ? (
+              <>
+                <AlertTriangle size={13} /> {warningCount} Uyarı
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={13} /> Akış Geçerli
+              </>
+            )}
           </span>
+
           {isDirty && (
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 10,
-                background: 'var(--flow-info-bg)',
-                border: '1px solid var(--flow-info-border)',
-                color: 'var(--flow-info-text)',
-              }}
-            >
-              ● Kaydedilmemiş değişiklik
+            <span className={tb.dirtyPill} title="Kaydedilmemiş değişiklikler var">
+              <span className={tb.dirtyDot} aria-hidden="true" />
+              Kaydedilmedi
             </span>
           )}
         </div>
 
-        <div style={{ flex: 1 }} />
+        <div className={tb.right}>
+          {/* Undo / Redo */}
+          <div className={tb.historyGroup} role="group" aria-label="Geçmiş">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={historyIndex <= 0}
+              title="Geri Al"
+              className={tb.historyBtn}
+            >
+              <Undo2 size={13} />
+              <span>Geri</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={historyIndex >= historyRef.current.length - 1}
+              title="İleri Al"
+              className={tb.historyBtn}
+            >
+              <Redo2 size={13} />
+              <span>İleri</span>
+            </button>
+          </div>
 
-        {/* Undo / Redo */}
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={historyIndex <= 0}
-            title="Geri Al"
-            style={{
-              padding: '6px 10px',
-              borderRadius: 8,
-              background: 'var(--card-bg)',
-              border: '1px solid var(--input-border)',
-              color: 'var(--foreground)',
-              fontSize: 11,
-              fontWeight: 700,
-              cursor: historyIndex <= 0 ? 'not-allowed' : 'pointer',
-              opacity: historyIndex <= 0 ? 0.45 : 1,
-              boxShadow: 'var(--pc-clay-btn)',
-            }}
-          >
-            ↩ Geri
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={historyIndex >= historyRef.current.length - 1}
-            title="İleri Al"
-            style={{
-              padding: '6px 10px',
-              borderRadius: 8,
-              background: 'var(--card-bg)',
-              border: '1px solid var(--input-border)',
-              color: 'var(--foreground)',
-              fontSize: 11,
-              fontWeight: 700,
-              cursor: historyIndex >= historyRef.current.length - 1 ? 'not-allowed' : 'pointer',
-              opacity: historyIndex >= historyRef.current.length - 1 ? 0.45 : 1,
-              boxShadow: 'var(--pc-clay-btn)',
-            }}
-          >
-            ↪ İleri
-          </button>
+          <span className={tb.divider} aria-hidden="true" />
+
+          {/* Canvas utilities */}
+          <div className={tb.group}>
+            <button
+              type="button"
+              onClick={autoLayout}
+              title="Düğümleri otomatik hizala"
+              className={tb.toolBtn}
+            >
+              <LayoutGrid size={13} />
+              <span>Hizala</span>
+            </button>
+
+            <select
+              aria-label="Hazır şablon yükle"
+              value=""
+              onChange={e => {
+                if (e.target.value) loadSampleFlow(e.target.value)
+              }}
+              className={tb.templateSelect}
+            >
+              <option value="">Hazır Şablon Yükle…</option>
+              {templateOptions.map(opt => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setClearConfirmOpen(true)}
+              disabled={saving}
+              title="Bu kanaldaki akışı başlangıç durumuna temizle"
+              className={`keep-danger ${tb.dangerBtn}`}
+            >
+              <Trash2 size={13} />
+              <span>Temizle</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(f => !f)}
+              title={isFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}
+              aria-label={isFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}
+              className={tb.iconBtn}
+            >
+              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          </div>
+
+          <span className={tb.divider} aria-hidden="true" />
+
+          {/* AI Assist & Primary Save */}
+          <div className={tb.group}>
+            <FlowAiChatBox
+              direction={direction}
+              getCurrentGraph={getCurrentGraphForAi}
+              dynamicTables={dynamicTables}
+              onApplyGeneratedFlow={applyAiGeneratedFlow}
+              onToast={showToast}
+            />
+
+            <button
+              type="button"
+              onClick={saveFlow}
+              disabled={saving}
+              className={tb.saveBtn}
+            >
+              {saving ? <Loader2 size={14} color="#ffffff" className={tb.spin} /> : <Save size={14} color="#ffffff" />}
+              <span style={{ color: '#ffffff' }}>{saving ? 'Kaydediliyor…' : 'Değişiklikleri Kaydet'}</span>
+            </button>
+          </div>
         </div>
-
-        <button
-          type="button"
-          onClick={autoLayout}
-          style={{
-            padding: '6px 12px',
-            borderRadius: 8,
-            background: 'var(--card-bg)',
-            border: '1px solid var(--flow-node-field-border)',
-            color: 'var(--flow-node-field-text)',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            boxShadow: 'var(--pc-clay-btn)',
-          }}
-        >
-          📐 Otomatik Hizala
-        </button>
-
-        <select
-          aria-label="Hazır şablon yükle"
-          value=""
-          onChange={e => {
-            if (e.target.value) loadSampleFlow(e.target.value)
-          }}
-          style={{
-            ...inputStyle,
-            width: 'auto',
-            padding: '6px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            background: 'var(--card-bg)',
-            boxShadow: 'var(--pc-clay-btn)',
-          }}
-        >
-          <option value="">🌟 Hazır Şablon Yükle…</option>
-          {templateOptions.map(opt => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          onClick={() => setClearConfirmOpen(true)}
-          disabled={saving}
-          title="Bu kanaldaki akışı başlangıç durumuna temizle"
-          className="keep-danger"
-          style={{
-            padding: '6px 11px',
-            borderRadius: 8,
-            background: 'var(--flow-danger-bg)',
-            border: '1px solid var(--danger)',
-            color: 'var(--danger)',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: saving ? 'wait' : 'pointer',
-            boxShadow: 'var(--pc-clay-btn)',
-            opacity: saving ? 0.65 : 1,
-          }}
-        >
-          🗑️ Temizle
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setIsFullscreen(f => !f)}
-          style={{
-            padding: '6px 11px',
-            borderRadius: 8,
-            background: 'var(--card-bg)',
-            border: '1px solid var(--input-border)',
-            color: 'var(--foreground)',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            boxShadow: 'var(--pc-clay-btn)',
-          }}
-        >
-          {isFullscreen ? '✕ Küçült' : '⛶ Tam Ekran'}
-        </button>
-
-        <button
-          type="button"
-          onClick={saveFlow}
-          disabled={saving}
-          style={{
-            padding: '7px 16px',
-            borderRadius: 8,
-            background: '#2563eb',
-            border: '1px solid #1d4ed8',
-            color: '#ffffff',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: saving ? 'wait' : 'pointer',
-            boxShadow: 'var(--pc-clay-primary)',
-            opacity: saving ? 0.65 : 1,
-          }}
-        >
-          <span style={{ color: '#ffffff' }}>{saving ? '⏳ Kaydediliyor...' : '💾 Değişiklikleri Kaydet'}</span>
-        </button>
-
-        <FlowAiChatBox
-          direction={direction}
-          getCurrentGraph={getCurrentGraphForAi}
-          dynamicTables={dynamicTables}
-          onApplyGeneratedFlow={applyAiGeneratedFlow}
-          onToast={showToast}
-        />
       </div>
 
       {/* Clickable Validation Issues Bar */}
