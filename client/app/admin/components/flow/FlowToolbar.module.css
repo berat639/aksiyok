@@ -44,69 +44,20 @@
   background: var(--input-border);
 }
 
-/* Durum rozetleri */
-.pill {
+/* Kaydedilmedi rozeti */
+.dirtyPill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border: 1px solid var(--pc-border);
+  border: 1px solid var(--flow-info-border);
   border-radius: 999px;
+  background: var(--flow-info-bg);
+  color: var(--flow-info-text);
   font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
-}
-
-.channelPill {
-  composes: pill;
-  border-color: var(--pc-border);
-  background: var(--pc-tint);
-  color: var(--pc-tint-fg);
-  box-shadow: var(--pc-clay-pale);
-}
-
-.statusOk {
-  composes: pill;
-  border-color: #86efac;
-  background: #f0fdf4;
-  color: #15803d;
-}
-:global([data-theme="dark"]) .statusOk {
-  border-color: #059669;
-  background: #0b2e20;
-  color: #34d399;
-}
-
-.statusWarn {
-  composes: pill;
-  border-color: #fcd34d;
-  background: #fffbeb;
-  color: #92400e;
-}
-:global([data-theme="dark"]) .statusWarn {
-  border-color: #b45309;
-  background: #3a2508;
-  color: #fcd34d;
-}
-
-.statusErr {
-  composes: pill;
-  border-color: #fca5a5;
-  background: #fef2f2;
-  color: #b91c1c;
-}
-:global([data-theme="dark"]) .statusErr {
-  border-color: #b91c1c;
-  background: #3a1217;
-  color: #fca5a5;
-}
-
-.dirtyPill {
-  composes: pill;
-  border-color: var(--flow-info-border);
-  background: var(--flow-info-bg);
-  color: var(--flow-info-text);
 }
 
 .dirtyDot {

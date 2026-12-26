@@ -23,24 +23,18 @@ import {
   MarkerType,
 } from '@xyflow/react'
 import {
-  AlertTriangle,
   Check,
-  CheckCircle2,
-  Globe,
   LayoutGrid,
   Loader2,
   Maximize2,
   MessageCircle,
   Minimize2,
-  PhoneIncoming,
-  PhoneOutgoing,
   Redo2,
   Save,
   Target,
   Trash2,
   Undo2,
   X,
-  XCircle,
 } from 'lucide-react'
 import tb from './flow/FlowToolbar.module.css'
 import '@xyflow/react/dist/style.css'
@@ -4100,8 +4094,6 @@ export default function FlowBuilder({
 
   const selectedNode = nodes.find(n => n.id === selectedNodeId)
   const selectedSimNode = nodes.find(n => n.id === simCurrentNodeId)
-  const errorCount = liveIssues.filter(i => i.level === 'error').length
-  const warningCount = liveIssues.filter(i => i.level === 'warning').length
 
   const containerStyle: React.CSSProperties = isFullscreen
     ? {
@@ -4148,54 +4140,6 @@ export default function FlowBuilder({
       {/* Top Toolbar */}
       <div className={tb.toolbar}>
         <div className={tb.left}>
-          {isFullscreen && (
-            <span className={tb.channelPill}>
-              {direction === 'inbound' ? (
-                <>
-                  <PhoneIncoming size={13} /> Gelen Arama
-                </>
-              ) : direction === 'outbound' ? (
-                <>
-                  <PhoneOutgoing size={13} /> Giden Arama
-                </>
-              ) : direction === 'web' ? (
-                <>
-                  <Globe size={13} /> Web Asistanı
-                </>
-              ) : (
-                <>
-                  <MessageCircle size={13} /> WhatsApp
-                </>
-              )}
-            </span>
-          )}
-
-          {/* Validation Status Pill */}
-          <span className={errorCount > 0 ? tb.statusErr : warningCount > 0 ? tb.statusWarn : tb.statusOk}>
-            {errorCount > 0 ? (
-              <>
-                <XCircle size={13} /> {errorCount} Hata
-              </>
-            ) : warningCount > 0 ? (
-              <>
-                <AlertTriangle size={13} /> {warningCount} Uyarı
-              </>
-            ) : (
-              <>
-                <CheckCircle2 size={13} /> Akış Geçerli
-              </>
-            )}
-          </span>
-
-          {isDirty && (
-            <span className={tb.dirtyPill} title="Kaydedilmemiş değişiklikler var">
-              <span className={tb.dirtyDot} aria-hidden="true" />
-              Kaydedilmedi
-            </span>
-          )}
-        </div>
-
-        <div className={tb.right}>
           {/* Undo / Redo */}
           <div className={tb.historyGroup} role="group" aria-label="Geçmiş">
             <button
@@ -4271,8 +4215,15 @@ export default function FlowBuilder({
               {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             </button>
           </div>
+        </div>
 
-          <span className={tb.divider} aria-hidden="true" />
+        <div className={tb.right}>
+          {isDirty && (
+            <span className={tb.dirtyPill} title="Kaydedilmemiş değişiklikler var">
+              <span className={tb.dirtyDot} aria-hidden="true" />
+              Kaydedilmedi
+            </span>
+          )}
 
           {/* AI Assist & Primary Save */}
           <div className={tb.group}>
