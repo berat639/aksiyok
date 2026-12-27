@@ -960,6 +960,53 @@ export default function DynamicDataGridPanel({
     }
   }
 
+  const handleExportExcel = async () => {
+    if (!activeTable) return
+    if (displayedRows.length === 0) {
+      toast.error('Dışa aktarılacak kayıt bulunmuyor')
+      return
+    }
+    try {
+      const XLSX = await import('xlsx')
+      const headers = activeTable.columns.map((c) => c.name)
+      const exportRows = displayedRows.map((row) => {
+        const record: Record<string, any> = {}
+        for (const col of activeTable.columns) {
+          if (col.fieldType === 'relation') {
+            const linked = row.relations?.[col.id] || []
+            record[col.name] = linked.map((item) => item.displayTitle).join(', ')
+            continue
+          }
+          const raw = row.values?.[col.id]
+          if (raw === null || raw === undefined || raw === '') {
+            record[col.name] = ''
+          } else if (col.fieldType === 'boolean') {
+            record[col.name] = raw ? 'Evet' : 'Hayır'
+          } else if (col.fieldType === 'select') {
+            const opt = col.config?.options?.find((o) => o.id === String(raw))
+            record[col.name] = opt ? opt.label : String(raw)
+          } else if (col.fieldType === 'multiselect') {
+            const arr = Array.isArray(raw) ? raw : [raw]
+            record[col.name] = arr
+              .map((v) => col.config?.options?.find((o) => o.id === String(v))?.label || String(v))
+              .join(', ')
+          } else {
+            record[col.name] = raw
+          }
+        }
+        return record
+      })
+
+      const ws = XLSX.utils.json_to_sheet(exportRows, { header: headers })
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, activeTable.name.slice(0, 31))
+      XLSX.writeFile(wb, `${activeTable.slug || 'tablo'}_kayitlar.xlsx`)
+      toast.success(`${exportRows.length} kayıt Excel olarak indirildi`)
+    } catch {
+      toast.error('Excel dışa aktarımı oluşturulamadı')
+    }
+  }
+
   const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -1218,18 +1265,32 @@ export default function DynamicDataGridPanel({
 
       {simpleTableView && tables.length > 1 && (
         <div className={styles.tableTabsBar}>
-          <label>
-            <span>Stok tablosu </span>
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: 'var(--foreground-2)',
+            }}
+          >
+            <span>Stok tablosu</span>
             <select
               aria-label="Görüntülenen stok tablosu"
               className={depth.input}
+              style={{ minHeight: 32, fontSize: 12.5, fontWeight: 700, padding: '4px 10px' }}
               value={activeTable.id}
               onChange={(event) => {
                 onSelectTable(event.target.value)
                 onChangeFocusedDetailRowId(null)
               }}
             >
-              {tables.map((table) => <option key={table.id} value={table.id}>{table.name}</option>)}
+              {tables.map((table) => (
+                <option key={table.id} value={table.id}>
+                  {table.name} ({table.rowCount})
+                </option>
+              ))}
             </select>
           </label>
         </div>
@@ -1453,6 +1514,18 @@ export default function DynamicDataGridPanel({
               >
                 <FileSpreadsheet size={13} />
                 <span>{importing ? 'Aktarılıyor…' : 'Excel Yükle'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={displayedRows.length === 0}
+                onClick={() => void handleExportExcel()}
+                className={depth.btn}
+                style={{ minHeight: 31, padding: '4px 10px', fontSize: 12 }}
+                title="Görüntülenen kayıtları Excel dosyası olarak indir"
+              >
+                <Download size={13} />
+                <span>Excel İndir</span>
               </button>
             </>
           )}

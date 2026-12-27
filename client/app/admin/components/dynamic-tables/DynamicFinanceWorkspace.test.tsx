@@ -750,4 +750,97 @@ describe('DynamicFinanceWorkspace & Canonical Finance UI Locks', () => {
     expect(enabledCount).toBe(1)
     expect(checkboxes.filter((cb) => cb.disabled && cb.checked).length).toBe(0)
   })
+
+  it('Finans ve Raporlama ekranında Gelirler & Tahsilatlar ve Giderler & Masraflar için Veri Tabloları ızgarasını gösterir', async () => {
+    const requestedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url.includes('/api/dynamic-tables/schema')) {
+        return new Response(JSON.stringify(SAMPLE_SCHEMA), { status: 200 })
+      }
+      if (url.includes('/api/dynamic-tables/finance/overview')) {
+        return new Response(JSON.stringify(makeOverviewResponse()), { status: 200 })
+      }
+      if (url.includes('/api/dynamic-tables/tables/tbl_fin_inc/rows')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'row_inc_1',
+              clinicId: 'c1',
+              tableId: 'tbl_fin_inc',
+              displayTitle: 'Web Danışmanlık Tahsilatı',
+              values: {
+                col_inc_title: 'Web Danışmanlık Tahsilatı',
+                col_inc_gross: 1200,
+                col_inc_vat: '20',
+                col_inc_custom: 'PRJ-01',
+              },
+              isArchived: false,
+              relations: {},
+              appointmentCount: 0,
+            },
+          ]),
+          { status: 200 }
+        )
+      }
+      if (url.includes('/api/dynamic-tables/tables/tbl_fin_exp/rows')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'row_exp_1',
+              clinicId: 'c1',
+              tableId: 'tbl_fin_exp',
+              displayTitle: 'Sunucu Kira Gideri',
+              values: {
+                col_exp_title: 'Sunucu Kira Gideri',
+                col_exp_gross: 400,
+              },
+              isArchived: false,
+              relations: {},
+              appointmentCount: 0,
+            },
+          ]),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify([]), { status: 200 })
+    }) as any
+
+    await act(async () => {
+      root.render(<DynamicFinanceWorkspace />)
+    })
+    await flushAsync()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 180))
+    })
+
+    const gridSection = container.querySelector('section[aria-label="Gelir ve Gider Kayıt Tabloları"]')
+    expect(gridSection).toBeTruthy()
+    expect(gridSection?.textContent).toContain('Gelirler & Tahsilatlar')
+    expect(gridSection?.textContent).toContain('Giderler & Masraflar')
+    expect(gridSection?.textContent).toContain('Web Danışmanlık Tahsilatı')
+    expect(gridSection?.textContent).toContain('PRJ-01')
+    expect(gridSection?.textContent).toContain('Şablon')
+    expect(gridSection?.textContent).toContain('Excel Yükle')
+    expect(gridSection?.textContent).toContain('Excel İndir')
+    expect(gridSection?.textContent).toContain('Sütun Ekle')
+    expect(gridSection?.textContent).toContain('Yeni Kayıt')
+    expect(gridSection?.textContent).not.toContain('Yeni Tablo')
+
+    const expenseTabBtn = Array.from(gridSection!.querySelectorAll('button')).find((b) =>
+      (b.textContent || '').includes('Giderler & Masraflar')
+    )
+    expect(expenseTabBtn).toBeTruthy()
+    await act(async () => {
+      expenseTabBtn!.click()
+    })
+    await flushAsync()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 180))
+    })
+
+    expect(requestedUrls.some((u) => u.includes('/api/dynamic-tables/tables/tbl_fin_exp/rows'))).toBe(true)
+    expect(gridSection?.textContent).toContain('Sunucu Kira Gideri')
+  })
 })

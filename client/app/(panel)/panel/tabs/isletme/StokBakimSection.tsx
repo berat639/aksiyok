@@ -211,27 +211,12 @@ export default function StokBakimSection() {
       .map((relation) => relation.inverseColumnId)
       .filter((id): id is string => Boolean(id)))
   }, [schema, overview])
-  const visibleInventoryTables = useMemo(() => inventoryTables.map((table) => {
-    const mapping = overview?.moduleTables.find((module) => module.tableId === table.id && module.moduleRole === 'stock_inventory')?.mapping
-    const stockCode = table.columns.find(isStockCode)
-    const columns = table.columns.filter((column) =>
-      (column.id !== mapping?.categoryColumnId && column.id !== mapping?.minThresholdColumnId && !systemStockRelationIds.has(column.id)) || column.isRequired || column.isPrimaryTitle,
-    )
-    if (stockCode && columns.includes(stockCode) && columns.indexOf(stockCode) > columns.findIndex((column) => column.isPrimaryTitle)) {
-      columns.splice(columns.indexOf(stockCode), 1)
-      const primaryIndex = columns.findIndex((column) => column.isPrimaryTitle)
-      columns.splice(primaryIndex + 1, 0, stockCode)
-    }
-    return {
-      ...table,
-      columns,
-    }
-  }), [inventoryTables, overview, systemStockRelationIds])
-  const requiredDraftCategory = draftStockTable?.columns.find(
-    (column) => column.id === draftStockModule?.mapping.categoryColumnId && (column.isRequired || column.isPrimaryTitle),
+  const visibleInventoryTables = inventoryTables
+  const draftCategoryColumn = draftStockTable?.columns.find(
+    (column) => column.id === draftStockModule?.mapping.categoryColumnId,
   )
-  const requiredDraftThreshold = draftStockTable?.columns.find(
-    (column) => column.id === draftStockModule?.mapping.minThresholdColumnId && (column.isRequired || column.isPrimaryTitle),
+  const draftThresholdColumn = draftStockTable?.columns.find(
+    (column) => column.id === draftStockModule?.mapping.minThresholdColumnId,
   )
 
   useEffect(() => {
@@ -403,10 +388,6 @@ export default function StokBakimSection() {
       notes: stockDraft.notes,
     })
     if (codeColumn && stockDraft.stockCode.trim()) values[codeColumn.id] = stockDraft.stockCode.trim()
-    const thresholdColumn = targetTable.columns.find((column) => column.id === targetMod.mapping.minThresholdColumnId)
-    if (stockDraft.rowId && thresholdColumn && !thresholdColumn.isRequired && !thresholdColumn.isPrimaryTitle) {
-      delete values[thresholdColumn.id]
-    }
 
     setSavingStock(true)
     try {
@@ -784,7 +765,11 @@ export default function StokBakimSection() {
           if (!item || activeMoveRowId !== item.rowId) return null
           const busy = busyRowId === item.rowId
           const relationColumns = visibleInventoryTables.find((table) => table.id === item.tableId)?.columns
-            .filter((column) => column.fieldType === 'relation' && (row.relations?.[column.id]?.length ?? 0) > 0) ?? []
+            .filter((column) =>
+              column.fieldType === 'relation' &&
+              !systemStockRelationIds.has(column.id) &&
+              (row.relations?.[column.id]?.length ?? 0) > 0,
+            ) ?? []
           return (
             <tr>
               <td colSpan={columnCount} className={`${clay.drawerWell} ${local.movementCell}`}>
@@ -1307,16 +1292,20 @@ export default function StokBakimSection() {
                       value={stockDraft.stockCode}
                       onChange={(e) => setStockDraft({ ...stockDraft, stockCode: e.target.value })}
                     />}
-                    {requiredDraftCategory && <input
+                    {draftCategoryColumn && <input
                       aria-label="Kategori"
                       list="stok-kategori-onerileri"
                       className={clay.wellInput}
-                      placeholder={`${requiredDraftCategory.name} (zorunlu)`}
-                      required
+                      placeholder={
+                        draftCategoryColumn.isRequired || draftCategoryColumn.isPrimaryTitle
+                          ? `${draftCategoryColumn.name} (zorunlu)`
+                          : draftCategoryColumn.name
+                      }
+                      required={Boolean(draftCategoryColumn.isRequired || draftCategoryColumn.isPrimaryTitle)}
                       value={stockDraft.category}
                       onChange={(e) => setStockDraft({ ...stockDraft, category: e.target.value })}
                     />}
-                    {requiredDraftCategory && <datalist id="stok-kategori-onerileri">
+                    {draftCategoryColumn && <datalist id="stok-kategori-onerileri">
                       {categoryOptions.map((c) => (
                         <option key={c} value={c} />
                       ))}
@@ -1347,12 +1336,12 @@ export default function StokBakimSection() {
                         onChange={(e) => setStockDraft({ ...stockDraft, quantity: e.target.value })}
                       />
                     </label>
-                    {requiredDraftThreshold && <label className={clay.field}>
-                      <span className={clay.fieldLabel}>Kritik eşik</span>
+                    {draftThresholdColumn && <label className={clay.field}>
+                      <span className={clay.fieldLabel}>{draftThresholdColumn.name}</span>
                       <input
                         type="number"
                         min="0"
-                        required
+                        required={Boolean(draftThresholdColumn.isRequired || draftThresholdColumn.isPrimaryTitle)}
                         className={clay.wellInput}
                         value={stockDraft.minThreshold}
                         onChange={(e) => setStockDraft({ ...stockDraft, minThreshold: e.target.value })}

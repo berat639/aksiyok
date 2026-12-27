@@ -33,12 +33,15 @@ import clay from '@/app/(panel)/panel/tabs/isletme/isletme-clay.module.css'
 import depth from '@/styles/clinic-depth.module.css'
 import { useBackdropDismiss } from '@/hooks/useBackdropDismiss'
 import InfoTooltip from '../ui/InfoTooltip'
+import DynamicDataGridPanel from './DynamicDataGridPanel'
 import s from './DynamicFinanceWorkspace.module.css'
+import RowDetailDrawer from './RowDetailDrawer'
 import ClinicalDatePicker from './ui/ClinicalDatePicker'
 import {
   formatCurrencyTR,
   type DynamicModuleMapping,
   type DynamicModuleRole,
+  type DynamicTableDef,
   type StudioSchemaResponse,
 } from './types'
 
@@ -256,6 +259,11 @@ export default function DynamicFinanceWorkspace() {
   const [overview, setOverview] = useState<FinanceOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [period, setPeriod] = useState<FinancePeriod>('monthly')
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null)
+  const [refreshToken, setRefreshToken] = useState(0)
+  const [focusedDetailRowId, setFocusedDetailRowId] = useState<string | null>(null)
+  const [gridExternalSearch, setGridExternalSearch] = useState<string | undefined>(undefined)
+  const [linkedRecord, setLinkedRecord] = useState<{ tableId: string; rowId: string } | null>(null)
 
   const [ensuringTables, setEnsuringTables] = useState(false)
   const [migratingLegacy, setMigratingLegacy] = useState(false)
@@ -338,8 +346,45 @@ export default function DynamicFinanceWorkspace() {
   }, [loadAll, period])
 
   const triggerRefresh = useCallback(() => {
+    setRefreshToken((n) => n + 1)
     void loadAll(period)
   }, [loadAll, period])
+
+  const financeTables = useMemo<DynamicTableDef[]>(() => {
+    if (!schema || !overview) return []
+    const allowedIds = new Set<string>([
+      ...(overview.incomeTableIds || []),
+      ...(overview.expenseTableIds || []),
+      ...(overview.moduleTables || [])
+        .filter((m) => m.moduleRole === 'finance_income' || m.moduleRole === 'finance_expense')
+        .map((m) => m.tableId),
+    ])
+    return schema.tables.filter((t) => allowedIds.has(t.id))
+  }, [schema, overview])
+
+  useEffect(() => {
+    setSelectedTableId((current) =>
+      current && financeTables.some((t) => t.id === current)
+        ? current
+        : financeTables[0]?.id ?? null
+    )
+  }, [financeTables])
+
+  const handleNavigateToRow = useCallback(
+    (targetTableId: string, targetRowId: string) => {
+      if (financeTables.some((t) => t.id === targetTableId)) {
+        setSelectedTableId(targetTableId)
+        setFocusedDetailRowId(targetRowId)
+        return
+      }
+      if (!schema?.tables.some((t) => t.id === targetTableId)) {
+        toast.error('Bağlı kaydın tablosu bulunamadı.')
+        return
+      }
+      setLinkedRecord({ tableId: targetTableId, rowId: targetRowId })
+    },
+    [financeTables, schema]
+  )
 
   const previewAmounts = useMemo(() => {
     const raw = Number(String(formAmount).replace(',', '.'))
@@ -509,6 +554,9 @@ export default function DynamicFinanceWorkspace() {
           ? 'Gelir / tahsilat kaydı eklendi'
           : 'Gider / masraf kaydı eklendi'
       )
+      if (typeof data?.tableId === 'string' && data.tableId) {
+        setSelectedTableId(data.tableId)
+      }
       setQuickModalOpen(false)
       triggerRefresh()
     } catch {
@@ -1039,7 +1087,75 @@ export default function DynamicFinanceWorkspace() {
               )}
             </div>
           </div>
+
+          {/* Gelirler & Tahsilatlar + Giderler & Masraflar — Veri Tabloları Izgarası */}
+          {schema && financeTables.length > 0 && (
+            <section className={clay.card} aria-label="Gelir ve Gider Kayıt Tabloları">
+              <div className={clay.cardHead}>
+                <div className={clay.cardTitleGroup}>
+                  <span className={`${clay.iconChipSm} ${clay.chipBrand}`} aria-hidden="true">
+                    <FileSpreadsheet size={16} strokeWidth={2.2} color="#ffffff" />
+                  </span>
+                  <div className={clay.cardTitleRow}>
+                    <h3 className={clay.cardTitle}>Gelir ve Gider Kayıt Tabloları</h3>
+                  </div>
+                </div>
+
+                <InfoTooltip title="Finans Kayıt Tabloları">
+                  Gelirler &amp; Tahsilatlar ve Giderler &amp; Masraflar tablolarını Veri Tabloları ile aynı ızgarada görüntüleyebilir, düzenleyebilir, özel sütun ekleyebilir ve Excel ile içe/dışa aktarabilirsiniz.
+                </InfoTooltip>
+              </div>
+
+              <div className={s.financeGridShell}>
+                <DynamicDataGridPanel
+                  tables={financeTables}
+                  allTables={schema.tables}
+                  relations={schema.relations}
+                  appointmentConfigs={schema.appointmentConfigs}
+                  moduleConfigs={schema.moduleConfigs}
+                  allowCreateTable={false}
+                  allowDeleteTable={false}
+                  allowRenameTable={false}
+                  allowChangeModuleRole={false}
+                  allowCreateRelatedTable={false}
+                  lockedColumnLabel="Standart finans alanı (silinemez)"
+                  externalSearch={gridExternalSearch}
+                  selectedTableId={selectedTableId}
+                  canManageSchema={canManageSchema}
+                  refreshToken={refreshToken}
+                  focusedDetailRowId={focusedDetailRowId}
+                  onChangeFocusedDetailRowId={setFocusedDetailRowId}
+                  onSelectTable={(tid) => {
+                    setSelectedTableId(tid)
+                    setFocusedDetailRowId(null)
+                    setGridExternalSearch(undefined)
+                  }}
+                  onTableCreated={(newId) => {
+                    setSelectedTableId(newId)
+                    triggerRefresh()
+                  }}
+                  onDataMutated={triggerRefresh}
+                  onNavigateToRow={handleNavigateToRow}
+                />
+              </div>
+            </section>
+          )}
         </>
+      )}
+
+      {linkedRecord && schema && (
+        <RowDetailDrawer
+          rowId={linkedRecord.rowId}
+          table={schema.tables.find((t) => t.id === linkedRecord.tableId) ?? null}
+          allTables={schema.tables}
+          hasAppointmentLink={schema.appointmentConfigs.some(
+            (config) => config.tableId === linkedRecord.tableId && config.enabled
+          )}
+          readOnly
+          onClose={() => setLinkedRecord(null)}
+          onRowMutated={triggerRefresh}
+          onNavigateToRow={handleNavigateToRow}
+        />
       )}
 
       {/* 460px Clay/Neo Hızlı Gelir & Gider Modalı */}

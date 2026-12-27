@@ -1483,8 +1483,28 @@ export async function createQuickDynamicFinanceEntry(
   if (m.serviceRelationColumnId && Array.isArray(input.serviceRowIds) && input.serviceRowIds.length > 0) {
     relations[m.serviceRelationColumnId] = input.serviceRowIds.filter(Boolean)
   }
-  if (m.itemRelationColumnId && input.itemRowId) {
-    relations[m.itemRelationColumnId] = [input.itemRowId]
+  if (input.itemRowId) {
+    const [itemRow] = await db
+      .select({ tableId: dynamicRows.tableId })
+      .from(dynamicRows)
+      .where(and(eq(dynamicRows.id, input.itemRowId), eq(dynamicRows.clinicId, clinicId)))
+      .limit(1)
+    if (itemRow) {
+      const mappedCol = m.itemRelationColumnId ? colById.get(m.itemRelationColumnId) : undefined
+      const mappedTargetId = (mappedCol?.config as DynamicColumnConfig | undefined)?.targetTableId
+      if (mappedCol && (!mappedTargetId || mappedTargetId === itemRow.tableId)) {
+        relations[mappedCol.id] = [input.itemRowId]
+      } else {
+        const matchingRelCol = targetMod.table.columns.find(
+          (c) =>
+            c.fieldType === 'relation' &&
+            (c.config as DynamicColumnConfig | undefined)?.targetTableId === itemRow.tableId
+        )
+        if (matchingRelCol) {
+          relations[matchingRelCol.id] = [input.itemRowId]
+        }
+      }
+    }
   }
 
   const created = await createDynamicRow(
@@ -1918,12 +1938,18 @@ export async function applyDynamicStockMovement(
   if (mm.notesColumnId && input.notes) movValues[mm.notesColumnId] = input.notes.trim()
 
   const movRelations: Record<string, string[]> = {}
-  if (mm.itemRelationColumnId) {
-    const targetId = (
-      movColById.get(mm.itemRelationColumnId)?.config as DynamicColumnConfig | undefined
-    )?.targetTableId
-    if (!targetId || targetId === itemRow.tableId) {
-      movRelations[mm.itemRelationColumnId] = [itemRow.id]
+  const mappedMovCol = mm.itemRelationColumnId ? movColById.get(mm.itemRelationColumnId) : undefined
+  const mappedMovTargetId = (mappedMovCol?.config as DynamicColumnConfig | undefined)?.targetTableId
+  if (mappedMovCol && (!mappedMovTargetId || mappedMovTargetId === itemRow.tableId)) {
+    movRelations[mappedMovCol.id] = [itemRow.id]
+  } else {
+    const matchingMovRelCol = movMod.table.columns.find(
+      (c) =>
+        c.fieldType === 'relation' &&
+        (c.config as DynamicColumnConfig | undefined)?.targetTableId === itemRow.tableId
+    )
+    if (matchingMovRelCol) {
+      movRelations[matchingMovRelCol.id] = [itemRow.id]
     }
   }
 

@@ -459,21 +459,27 @@ describe('İşletme ve Kayıtlar', () => {
     expect(JSON.parse(String(request?.[1]?.body)).values.c_code).toBe('OZEL-1')
   })
 
-  it.each([false, true])('stok kategorisi ve kritik eşik isteğe bağlıysa gizlenir; zorunluysa korunur (zorunlu: %s)', async (required) => {
+  it.each([false, true])('stok tablosu kategori, kritik eşik ve tüm sütunları Veri Tabloları sırasıyla gösterir (zorunlu: %s)', async (required) => {
     const category = {
-      ...stockSchema.tables[0].columns[0], id: 'c_category', name: 'Kategori',
-      isRequired: required, isPrimaryTitle: false,
+      ...stockSchema.tables[0].columns[0], id: 'c_category', name: 'Türü', slug: 'turu',
+      isRequired: required, isPrimaryTitle: false, sortOrder: 0,
     }
+    const code = {
+      ...stockSchema.tables[0].columns[0], id: 'c_code', name: 'Kodu', slug: 'kodu',
+      isRequired: false, isPrimaryTitle: false, sortOrder: 1, config: { autoStockCode: true },
+    }
+    const primary = { ...stockSchema.tables[0].columns[0], name: 'Açıklaması', sortOrder: 2 }
+    const qty = { ...stockSchema.tables[0].columns[1], name: 'Sevkedilebilir Stok', sortOrder: 3 }
     const threshold = {
       ...stockSchema.tables[0].columns[1], id: 'c_threshold', name: 'Kritik Eşik',
-      isRequired: required,
+      isRequired: required, sortOrder: 4,
     }
     const originalFetch = mockFetch()
     const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.startsWith('/api/dynamic-tables/schema')) {
         return { ok: true, json: async () => ({
           ...stockSchema,
-          tables: [{ ...stockSchema.tables[0], columns: [...stockSchema.tables[0].columns, category, threshold] }, stockSchema.tables[1]],
+          tables: [{ ...stockSchema.tables[0], columns: [category, code, primary, qty, threshold] }, stockSchema.tables[1]],
         }) } as Response
       }
       if (url.startsWith('/api/dynamic-tables/stock/overview')) {
@@ -484,7 +490,7 @@ describe('İşletme ve Kayıtlar', () => {
       }
       if (url === '/api/dynamic-tables/rows/inv-1/detail') {
         return { ok: true, json: async () => ({
-          row: { id: 'inv-1', displayTitle: 'Kâğıt Havlu', values: { c_name: 'Kâğıt Havlu', c_qty: 3, c_category: 'Sarf', c_threshold: 5 }, relations: {} },
+          row: { id: 'inv-1', displayTitle: 'Kâğıt Havlu', values: { c_name: 'Kâğıt Havlu', c_code: 'SKU-1', c_qty: 3, c_category: 'Ticari Mal', c_threshold: 5 }, relations: {} },
           appointments: [],
         }) } as Response
       }
@@ -496,20 +502,29 @@ describe('İşletme ve Kayıtlar', () => {
     await click(container.querySelectorAll('[role="tab"]')[3])
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 180)) })
     expect(container.querySelector('[aria-label="Kategori filtresi"]')).toBeNull()
-    expect(Array.from(container.querySelectorAll('th')).some((th) => th.textContent?.includes('Kategori'))).toBe(required)
-    expect(Array.from(container.querySelectorAll('th')).some((th) => th.textContent?.includes('Kritik Eşik'))).toBe(required)
+    const headers = Array.from(container.querySelectorAll('th')).map((th) => th.textContent || '')
+    const turuIdx = headers.findIndex((h) => h.includes('Türü'))
+    const koduIdx = headers.findIndex((h) => h.includes('Kodu'))
+    const aciklamaIdx = headers.findIndex((h) => h.includes('Açıklaması'))
+    const qtyIdx = headers.findIndex((h) => h.includes('Sevkedilebilir Stok'))
+    const thresholdIdx = headers.findIndex((h) => h.includes('Kritik Eşik'))
+    expect(turuIdx).toBeGreaterThanOrEqual(0)
+    expect(koduIdx).toBeGreaterThan(turuIdx)
+    expect(aciklamaIdx).toBeGreaterThan(koduIdx)
+    expect(qtyIdx).toBeGreaterThan(aciklamaIdx)
+    expect(thresholdIdx).toBeGreaterThan(qtyIdx)
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Yeni Kalem'))
-    expect(Boolean(container.querySelector('input[aria-label="Kategori"]'))).toBe(required)
-    expect(container.textContent?.includes('Kritik eşik')).toBe(required)
+    expect(container.querySelector('input[aria-label="Kategori"]')).toBeTruthy()
+    expect(container.textContent).toContain('Kritik Eşik')
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Düzenle'))
     await flush()
     const form = Array.from(document.body.querySelectorAll('form')).find((element) => element.textContent?.includes('Kayıt Düzenle'))!
-    expect(form.textContent?.includes('Kategori')).toBe(required)
-    expect(form.textContent?.includes('Kritik Eşik')).toBe(required)
+    expect(form.textContent).toContain('Türü')
+    expect(form.textContent).toContain('Kritik Eşik')
     await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     const update = fetchSpy.mock.calls.find(([url, init]) => url === '/api/dynamic-tables/rows/inv-1' && init?.method === 'PUT')
     expect(update).toBeTruthy()
-    expect(JSON.parse(String(update![1]?.body)).values.c_category).toBe('Sarf')
+    expect(JSON.parse(String(update![1]?.body)).values.c_category).toBe('Ticari Mal')
     expect(JSON.parse(String(update![1]?.body)).values.c_threshold).toBe(5)
   })
 
@@ -570,31 +585,31 @@ describe('İşletme ve Kayıtlar', () => {
     await flush()
     await click(container.querySelectorAll('[role="tab"]')[3])
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 180)) })
-    expect(container.textContent).not.toContain('Stok Hareketleri')
-    expect(container.textContent).not.toContain('Alım & Gider Kayıtları')
+    expect(container.textContent).toContain('Stok Hareketleri')
+    expect(container.textContent).toContain('Alım & Gider Kayıtları')
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Giriş / Çıkış'))
-    expect(container.textContent).toContain('Bağlı kayıtlar:')
-    expect(container.textContent).not.toContain('Başlangıç Stok Girişi')
-    expect(container.textContent).not.toContain('Alım kaydı')
+    const drawerCell = container.querySelector('td[colspan]')!
+    expect(drawerCell.textContent).toContain('Bağlı kayıtlar:')
+    expect(drawerCell.textContent).toContain('Klima Ünitesi')
+    expect(drawerCell.textContent).not.toContain('Başlangıç Stok Girişi')
+    expect(drawerCell.textContent).not.toContain('Alım kaydı')
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Düzenle'))
     await flush()
     const form = Array.from(document.body.querySelectorAll('form')).find((element) => element.textContent?.includes('Kayıt Düzenle'))!
-    expect(form.textContent).not.toContain('Stok Hareketleri')
-    expect(form.textContent).not.toContain('Alım & Gider Kayıtları')
+    expect(form.textContent).toContain('Stok Hareketleri')
+    expect(form.textContent).toContain('Alım & Gider Kayıtları')
     await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     const update = fetchSpy.mock.calls.find(([url, init]) => url === '/api/dynamic-tables/rows/inv-1' && init?.method === 'PUT')
     const relations = JSON.parse(String(update![1]?.body)).relations
-    expect(relations.c_mov).toBeUndefined()
-    expect(relations.c_exp).toBeUndefined()
     expect(relations.c_link).toEqual(['maint-1'])
-    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Klima Ünitesi'))
+    await click(Array.from(drawerCell.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Klima Ünitesi'))
     await flush()
     expect(fetchSpy.mock.calls.some(([url]) => url === '/api/dynamic-tables/rows/maint-1/detail')).toBe(true)
     expect(document.body.textContent).toContain('Kayıt Detayı')
     expect(document.body.textContent).not.toContain('Değişiklikleri Kaydet')
     detailAvailable = false
     await click(Array.from(document.body.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Kapat' && button.closest('form')))
-    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Klima Ünitesi'))
+    await click(Array.from(drawerCell.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Klima Ünitesi'))
     await flush()
     expect(document.body.textContent).toContain('Kayıt bilgisi alınamadı.')
     expect(document.body.textContent).not.toContain('Yükleniyor…')
