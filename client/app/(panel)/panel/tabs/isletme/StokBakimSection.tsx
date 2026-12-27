@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'react-hot-toast'
 import {
   AlertTriangle,
@@ -12,11 +12,8 @@ import {
   History,
   Minus,
   Package,
-  Pencil,
   Plus,
   RotateCcw,
-  Search,
-  Trash2,
   Wrench,
   X,
 } from 'lucide-react'
@@ -48,7 +45,6 @@ import {
 import ClinicalDatePicker from '@/app/admin/components/dynamic-tables/ui/ClinicalDatePicker'
 import DynamicDataGridPanel from '@/app/admin/components/dynamic-tables/DynamicDataGridPanel'
 import RowDetailDrawer from '@/app/admin/components/dynamic-tables/RowDetailDrawer'
-import ConfirmModal from '@/app/admin/components/ConfirmModal'
 import InfoTooltip from '@/app/admin/components/ui/InfoTooltip'
 import clay from './isletme-clay.module.css'
 import s from './isletme.module.css'
@@ -128,12 +124,15 @@ export default function StokBakimSection() {
   const [subTab, setSubTab] = useState<SubTab>('inventory')
   const [selectedStockTableId, setSelectedStockTableId] = useState<string | null>(null)
   const [focusedStockRowId, setFocusedStockRowId] = useState<string | null>(null)
+  const [selectedMaintTableId, setSelectedMaintTableId] = useState<string | null>(null)
+  const [focusedMaintRowId, setFocusedMaintRowId] = useState<string | null>(null)
+  const [selectedMovementTableId, setSelectedMovementTableId] = useState<string | null>(null)
+  const [focusedMovementRowId, setFocusedMovementRowId] = useState<string | null>(null)
   const [linkedStockRecord, setLinkedStockRecord] = useState<{ tableId: string; rowId: string } | null>(null)
   const [gridRefresh, setGridRefresh] = useState(0)
 
   const [alertFilter, setAlertFilter] = useState<StockAlertFilter>('all')
   const [onlyDueMaint, setOnlyDueMaint] = useState(false)
-  const [search, setSearch] = useState('')
   const [recordInFinance, setRecordInFinance] = useState(true)
 
   const [setupBusy, setSetupBusy] = useState(false)
@@ -162,7 +161,6 @@ export default function StokBakimSection() {
   const [busyRowId, setBusyRowId] = useState<string | null>(null)
   const [lastAction, setLastAction] = useState<LastAction | null>(null)
   const [undoBusy, setUndoBusy] = useState(false)
-  const [confirmArchive, setConfirmArchive] = useState<{ rowId: string; name: string; kind: 'stock' | 'maint' } | null>(null)
 
   const loadAll = useCallback(async () => {
     try {
@@ -199,6 +197,14 @@ export default function StokBakimSection() {
     () => schema?.tables.filter((table) => overview?.inventoryTableIds.includes(table.id)) ?? [],
     [schema, overview],
   )
+  const maintenanceTables = useMemo(
+    () => schema?.tables.filter((table) => overview?.maintenanceTableIds.includes(table.id)) ?? [],
+    [schema, overview],
+  )
+  const movementTables = useMemo(
+    () => schema?.tables.filter((table) => overview?.movementTableIds.includes(table.id)) ?? [],
+    [schema, overview],
+  )
   const systemStockRelationIds = useMemo(() => {
     const modules = [
       ...(schema?.moduleConfigs ?? []),
@@ -222,6 +228,14 @@ export default function StokBakimSection() {
   useEffect(() => {
     setSelectedStockTableId((current) => inventoryTables.some((table) => table.id === current) ? current : inventoryTables[0]?.id ?? null)
   }, [inventoryTables])
+
+  useEffect(() => {
+    setSelectedMaintTableId((current) => maintenanceTables.some((table) => table.id === current) ? current : maintenanceTables[0]?.id ?? null)
+  }, [maintenanceTables])
+
+  useEffect(() => {
+    setSelectedMovementTableId((current) => movementTables.some((table) => table.id === current) ? current : movementTables[0]?.id ?? null)
+  }, [movementTables])
 
   const refreshGridAndOverview = useCallback(() => {
     setGridRefresh((value) => value + 1)
@@ -259,16 +273,15 @@ export default function StokBakimSection() {
   )
 
   const visibleMaint = useMemo(
-    () => filterMaintenanceItems(overview?.maintenanceItems ?? [], { onlyDue: onlyDueMaint, query: search }),
-    [overview, onlyDueMaint, search],
+    () => filterMaintenanceItems(overview?.maintenanceItems ?? [], { onlyDue: onlyDueMaint, query: '' }),
+    [overview, onlyDueMaint],
+  )
+  const maintRowFilter = useMemo(
+    () => !onlyDueMaint ? undefined : new Set(visibleMaint.map((item) => item.rowId)),
+    [onlyDueMaint, visibleMaint],
   )
 
-  const visibleMovements = useMemo(() => {
-    const q = search.trim().toLocaleLowerCase('tr-TR')
-    const list = overview?.recentMovements ?? []
-    if (!q) return list
-    return list.filter((m) => `${m.title} ${m.movementTypeLabel} ${m.itemTitle ?? ''} ${m.actor ?? ''}`.toLocaleLowerCase('tr-TR').includes(q))
-  }, [overview, search])
+  const visibleMovements = overview?.recentMovements ?? []
 
   const initializeUniversalStock = async () => {
     setSetupBusy(true)
@@ -519,22 +532,7 @@ export default function StokBakimSection() {
   /* ───────────── Bakım Ekle / Düzenle / Tamamla / Ertele ───────────── */
 
   const openNewMaint = () => {
-    setMaintDraft(emptyMaintDraft())
-    setMaintFormOpen(true)
-    setActiveCompleteRowId(null)
-  }
-
-  const openEditMaint = (item: MaintenanceOverviewItem) => {
-    setMaintDraft({
-      rowId: item.rowId,
-      tableId: item.tableId,
-      name: item.name,
-      scheduledDate: item.effectiveDueDate || item.scheduledDate || todayIsoDate(),
-      isPeriodic: item.isPeriodic,
-      periodicDays: String(item.periodicDays || 90),
-      estimatedCost: item.estimatedCost > 0 ? String(item.estimatedCost) : '',
-      notes: item.notes ?? '',
-    })
+    setMaintDraft({ ...emptyMaintDraft(), tableId: selectedMaintTableId || maintTable?.id || null })
     setMaintFormOpen(true)
     setActiveCompleteRowId(null)
   }
@@ -582,7 +580,7 @@ export default function StokBakimSection() {
       toast.success(maintDraft.rowId ? `"${clean}" güncellendi.` : `"${clean}" bakım planına eklendi.`)
       setMaintFormOpen(false)
       setMaintDraft(emptyMaintDraft())
-      await loadAll()
+      refreshGridAndOverview()
     } catch {
       toast.error('Bakım kaydı oluşturulamadı.')
     } finally {
@@ -617,7 +615,7 @@ export default function StokBakimSection() {
           ? `${item.name} tamamlandı · Sonraki: ${formatDynamicDateTR(data.computedNextDate)}`
           : `${item.name} tamamlandı.`,
       )
-      await loadAll()
+      refreshGridAndOverview()
     } catch {
       toast.error('Bakım tamamlanamadı.')
     } finally {
@@ -645,35 +643,9 @@ export default function StokBakimSection() {
         return
       }
       toast.success(`${item.name} ${formatDynamicDateTR(nextIso)} tarihine ertelendi.`)
-      await loadAll()
-    } catch {
-      toast.error('Bağlantı hatası oluştu.')
-    } finally {
-      setBusyRowId(null)
-    }
-  }
-
-  const runArchive = async () => {
-    if (!confirmArchive) return
-    const target = confirmArchive
-    setConfirmArchive(null)
-    setBusyRowId(target.rowId)
-    try {
-      const res = await fetch('/api/dynamic-tables/rows/archive', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rowIds: [target.rowId] }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.error(data.error || 'Kayıt kaldırılamadı.')
-        return
-      }
-      toast.success(`"${target.name}" kaldırıldı.`)
       refreshGridAndOverview()
     } catch {
-      toast.error('Kaldırma işlemi başarısız oldu.')
+      toast.error('Bağlantı hatası oluştu.')
     } finally {
       setBusyRowId(null)
     }
@@ -712,7 +684,7 @@ export default function StokBakimSection() {
   }
 
   const stockGrid = schema && (inventoryTables.length > 0 || canManageSchema) && (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 500 }}>
+    <div className={local.stockGridShell}>
       <DynamicDataGridPanel
         tables={visibleInventoryTables}
         allTables={schema.tables}
@@ -720,10 +692,9 @@ export default function StokBakimSection() {
         appointmentConfigs={schema.appointmentConfigs}
         moduleConfigs={schema.moduleConfigs}
         defaultNewTableModuleRole="stock_inventory"
-        simpleTableView
-        allowCreateTable={inventoryTables.length === 0}
-        allowCreateRelatedTable={false}
-        allowDeleteRow={false}
+        allowCreateTable
+        allowCreateRelatedTable
+        allowDeleteRow
         lockedColumnIds={overview?.moduleTables.filter((module) => module.moduleRole === 'stock_inventory')
           .map((module) => module.mapping.quantityColumnId).filter((id): id is string => Boolean(id))}
         lockedColumnLabel="Stok miktarı alanı (silinemez)"
@@ -746,17 +717,6 @@ export default function StokBakimSection() {
               >
                 {moveOpen ? 'Kapat' : 'Giriş / Çıkış'}
               </button>
-              {canManageSchema && (
-                <button
-                  type="button"
-                  className={clay.iconToolBtnDanger}
-                  title="Arşivle"
-                  aria-label={`${item.name} kaldır`}
-                  onClick={() => setConfirmArchive({ rowId: item.rowId, name: item.name, kind: 'stock' })}
-                >
-                  <Trash2 size={13} />
-                </button>
-              )}
             </>
           )
         }}
@@ -1429,28 +1389,9 @@ export default function StokBakimSection() {
                   </div>
                 </div>
 
-                <div className={clay.fieldBox} style={{ minHeight: 36, minWidth: 210, flex: '0 1 250px' }}>
-                  <Search size={13} color="var(--pc-muted)" />
-                  <input
-                    className={clay.fieldInput}
-                    style={{ height: 32 }}
-                    aria-label="Bakım kaydı ara"
-                    placeholder="Ekipman veya servis ara…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      className={clay.iconToolBtn}
-                      style={{ width: 22, height: 22 }}
-                      aria-label="Aramayı temizle"
-                      onClick={() => setSearch('')}
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
+                <InfoTooltip title="Periyodik Bakım Tablosu">
+                  Bakım tablolarını Veri Tabloları ile aynı ızgarada yönetebilir; sütun ekleyip düzenleyebilir, Excel ile içe/dışa aktarabilir ve satır üzerinden tek tıkla erteleme veya tamamlama yapabilirsiniz.
+                </InfoTooltip>
               </div>
 
               <div className={clay.topBar}>
@@ -1576,187 +1517,142 @@ export default function StokBakimSection() {
                 </form>
               )}
 
-              {visibleMaint.length === 0 ? (
+              {schema && (maintenanceTables.length > 0 || canManageSchema) ? (
+                <div className={local.stockGridShell}>
+                  <DynamicDataGridPanel
+                    tables={maintenanceTables}
+                    allTables={schema.tables}
+                    relations={schema.relations}
+                    appointmentConfigs={schema.appointmentConfigs}
+                    moduleConfigs={schema.moduleConfigs}
+                    defaultNewTableModuleRole="asset_maintenance"
+                    allowCreateTable
+                    allowCreateRelatedTable
+                    allowDeleteRow
+                    rowIdFilter={maintRowFilter}
+                    renderRowActions={(row) => {
+                      const m = overview.maintenanceItems.find((item) => item.rowId === row.id)
+                      if (!m) return null
+                      const busy = busyRowId === m.rowId
+                      const openComplete = activeCompleteRowId === m.rowId
+                      const overdue = m.daysUntilDue !== null && m.daysUntilDue < 0
+                      return (
+                        <>
+                          {overdue ? (
+                            <span className={clay.pillDanger}>{Math.abs(m.daysUntilDue!)}g gecikti</span>
+                          ) : m.isMaintenanceDue && m.daysUntilDue !== null ? (
+                            <span className={clay.pillWatch}>{m.daysUntilDue}g kaldı</span>
+                          ) : m.status === 'completed' ? (
+                            <span className={clay.pillGood}>Tamamlandı</span>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className={clay.chipBtn}
+                            title="7 gün ertele"
+                            onClick={() => void postponeMaint(m, 7)}
+                          >
+                            +7g
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className={clay.chipBtn}
+                            title="30 gün ertele"
+                            onClick={() => void postponeMaint(m, 30)}
+                          >
+                            +30g
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className={openComplete ? clay.ctlBtnSm : clay.ctlBtnOn}
+                            onClick={() => {
+                              if (openComplete) {
+                                setActiveCompleteRowId(null)
+                              } else {
+                                setActiveCompleteRowId(m.rowId)
+                                setCompleteCost(m.estimatedCost > 0 ? String(m.estimatedCost) : '')
+                                setCompleteNote('')
+                              }
+                            }}
+                          >
+                            {!openComplete && <Check size={12} color="#ffffff" />}
+                            <span>{openComplete ? 'Kapat' : 'Tamamla'}</span>
+                          </button>
+                        </>
+                      )
+                    }}
+                    renderRowExtra={(row, columnCount) => {
+                      const m = overview.maintenanceItems.find((item) => item.rowId === row.id)
+                      if (!m || activeCompleteRowId !== m.rowId) return null
+                      const busy = busyRowId === m.rowId
+                      return (
+                        <tr>
+                          <td colSpan={columnCount} className={`${clay.drawerWell} ${local.movementCell}`}>
+                            <div className={local.drawerControls}>
+                              <div className={local.movementFields}>
+                                <Clock size={14} color="var(--pc-muted)" />
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  aria-label="Gerçekleşen bakım ücreti"
+                                  placeholder="Bakım ücreti (₺)"
+                                  className={clay.wellInput}
+                                  style={{ width: 135, minHeight: 32, padding: '4px 10px' }}
+                                  value={completeCost}
+                                  onChange={(e) => setCompleteCost(e.target.value)}
+                                />
+                                <input
+                                  type="text"
+                                  aria-label="Tamamlama notu"
+                                  placeholder="Yapılan işlem / not"
+                                  className={`${clay.wellInput} ${local.movementNote}`}
+                                  style={{ minHeight: 32, padding: '4px 10px' }}
+                                  value={completeNote}
+                                  onChange={(e) => setCompleteNote(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  className={clay.primaryBtn}
+                                  style={{ minHeight: 32, padding: '0 13px', fontSize: 12 }}
+                                  onClick={() => void completeMaint(m)}
+                                >
+                                  <Check size={12} color="#ffffff" />
+                                  <span>{busy ? 'İşleniyor…' : 'Bakımı Tamamla'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    }}
+                    selectedTableId={selectedMaintTableId}
+                    canManageSchema={canManageSchema}
+                    refreshToken={gridRefresh}
+                    focusedDetailRowId={focusedMaintRowId}
+                    onChangeFocusedDetailRowId={setFocusedMaintRowId}
+                    onSelectTable={(id) => { setSelectedMaintTableId(id); setFocusedMaintRowId(null); setActiveCompleteRowId(null) }}
+                    onTableCreated={(id) => { setSelectedMaintTableId(id); refreshGridAndOverview() }}
+                    onDataMutated={refreshGridAndOverview}
+                    onNavigateToRow={(tableId, rowId) => {
+                      if (maintenanceTables.some((table) => table.id === tableId)) {
+                        setSelectedMaintTableId(tableId)
+                        setFocusedMaintRowId(rowId)
+                      } else {
+                        openLinkedStockRecord(tableId, rowId)
+                      }
+                    }}
+                  />
+                </div>
+              ) : (
                 <div className={clay.emptyHero}>
                   <span className={`${clay.iconChipSm} ${clay.chipViolet}`} aria-hidden="true">
                     <CalendarClock size={16} color="#ffffff" />
                   </span>
-                  <span>
-                    {overview.maintenanceItems.length === 0
-                      ? 'Planlanmış bakım kaydı yok.'
-                      : 'Bu filtrede bakım kaydı yok.'}
-                  </span>
-                </div>
-              ) : (
-                <div className={clay.tableShell}>
-                  <table className={clay.table}>
-                    <thead>
-                      <tr>
-                        <th>Ekipman / Varlık</th>
-                        <th>Periyot</th>
-                        <th>Tarih &amp; Durum</th>
-                        <th>Tahmini Ücret</th>
-                        <th className={clay.stickyCol}>İşlemler</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleMaint.map((m) => {
-                        const busy = busyRowId === m.rowId
-                        const openComplete = activeCompleteRowId === m.rowId
-                        const overdue = m.daysUntilDue !== null && m.daysUntilDue < 0
-                        return (
-                          <Fragment key={m.rowId}>
-                            <tr className={openComplete ? clay.rowOpen : undefined}>
-                              <td>
-                                <strong style={{ fontWeight: 800, color: 'var(--foreground)' }}>
-                                  {m.name}
-                                </strong>
-                                {m.notes && (
-                                  <div className={clay.muted} style={{ marginTop: 3 }}>
-                                    {m.notes}
-                                  </div>
-                                )}
-                              </td>
-                              <td style={{ whiteSpace: 'nowrap' }}>
-                                {m.isPeriodic && m.periodicDays > 0 ? (
-                                  <span className={clay.pillBrand}>Her {m.periodicDays}g</span>
-                                ) : (
-                                  <span className={clay.muted}>Tek seferlik</span>
-                                )}
-                              </td>
-                              <td>
-                                <div className={clay.row} style={{ gap: 6 }}>
-                                  <span style={{ whiteSpace: 'nowrap', fontWeight: 700 }}>
-                                    {m.effectiveDueDate ? formatDynamicDateTR(m.effectiveDueDate) : m.statusLabel}
-                                  </span>
-                                  {overdue ? (
-                                    <span className={clay.pillDanger}>
-                                      {Math.abs(m.daysUntilDue!)} gün gecikti
-                                    </span>
-                                  ) : m.isMaintenanceDue && m.daysUntilDue !== null ? (
-                                    <span className={clay.pillWatch}>{m.daysUntilDue} gün kaldı</span>
-                                  ) : m.status === 'completed' ? (
-                                    <span className={clay.pillGood}>Tamamlandı</span>
-                                  ) : null}
-                                </div>
-                              </td>
-                              <td style={{ whiteSpace: 'nowrap' }}>
-                                {m.estimatedCost > 0 ? (
-                                  <span style={{ fontWeight: 700 }}>{formatCurrencyTR(m.estimatedCost)}</span>
-                                ) : (
-                                  <span className={clay.muted}>—</span>
-                                )}
-                              </td>
-                              <td className={clay.stickyCol}>
-                                <div
-                                  className={clay.row}
-                                  style={{ justifyContent: 'flex-end', gap: 5, flexWrap: 'nowrap' }}
-                                >
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    className={clay.chipBtn}
-                                    title="7 gün ertele"
-                                    onClick={() => void postponeMaint(m, 7)}
-                                  >
-                                    +7g
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    className={clay.chipBtn}
-                                    title="30 gün ertele"
-                                    onClick={() => void postponeMaint(m, 30)}
-                                  >
-                                    +30g
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    className={openComplete ? clay.ctlBtnSm : clay.ctlBtnOn}
-                                    onClick={() => {
-                                      if (openComplete) {
-                                        setActiveCompleteRowId(null)
-                                      } else {
-                                        setActiveCompleteRowId(m.rowId)
-                                        setCompleteCost(m.estimatedCost > 0 ? String(m.estimatedCost) : '')
-                                        setCompleteNote('')
-                                      }
-                                    }}
-                                  >
-                                    {!openComplete && <Check size={12} color="#ffffff" />}
-                                    <span>{openComplete ? 'Kapat' : 'Tamamla'}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={clay.iconToolBtn}
-                                    title="Düzenle"
-                                    aria-label={`${m.name} düzenle`}
-                                    onClick={() => openEditMaint(m)}
-                                  >
-                                    <Pencil size={13} />
-                                  </button>
-                                  {canManageSchema && (
-                                    <button
-                                      type="button"
-                                      className={clay.iconToolBtnDanger}
-                                      title="Kaldır"
-                                      aria-label={`${m.name} kaldır`}
-                                      onClick={() =>
-                                        setConfirmArchive({ rowId: m.rowId, name: m.name, kind: 'maint' })
-                                      }
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-
-                            {openComplete && (
-                              <tr>
-                                <td colSpan={5} className={clay.drawerWell}>
-                                  <div className={clay.row} style={{ gap: 8 }}>
-                                    <Clock size={14} color="var(--pc-muted)" />
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.01"
-                                      aria-label="Gerçekleşen bakım ücreti"
-                                      placeholder="Bakım ücreti (₺)"
-                                      className={clay.wellInput}
-                                      style={{ width: 135, minHeight: 32, padding: '4px 10px' }}
-                                      value={completeCost}
-                                      onChange={(e) => setCompleteCost(e.target.value)}
-                                    />
-                                    <input
-                                      type="text"
-                                      aria-label="Tamamlama notu"
-                                      placeholder="Yapılan işlem / not"
-                                      className={clay.wellInput}
-                                      style={{ flex: 1, minWidth: 160, minHeight: 32, padding: '4px 10px' }}
-                                      value={completeNote}
-                                      onChange={(e) => setCompleteNote(e.target.value)}
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      className={clay.primaryBtn}
-                                      style={{ minHeight: 32, padding: '0 13px', fontSize: 12 }}
-                                      onClick={() => void completeMaint(m)}
-                                    >
-                                      <Check size={12} color="#ffffff" />
-                                      <span>{busy ? 'İşleniyor…' : 'Bakımı Tamamla'}</span>
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
-                          </Fragment>
-                        )
-                      })}
-                    </tbody>
-                  </table>
+                  <span>Planlanmış bakım tablosu bulunmuyor.</span>
                 </div>
               )}
             </section>
@@ -1771,36 +1667,47 @@ export default function StokBakimSection() {
                     <History size={16} strokeWidth={2.2} color="#ffffff" />
                   </span>
                   <div className={clay.cardTitleRow}>
-                    <h4 className={clay.cardTitle}>Son stok ve bakım hareketleri</h4>
+                    <h4 className={clay.cardTitle}>Stok ve Bakım Hareketleri</h4>
                     <span className={clay.wellPill}>{visibleMovements.length} kayıt</span>
                   </div>
                 </div>
 
-                <div className={clay.fieldBox} style={{ minHeight: 36, minWidth: 210, flex: '0 1 250px' }}>
-                  <Search size={13} color="var(--pc-muted)" />
-                  <input
-                    className={clay.fieldInput}
-                    style={{ height: 32 }}
-                    aria-label="Hareketlerde ara"
-                    placeholder="Hareket veya kişi ara…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      className={clay.iconToolBtn}
-                      style={{ width: 22, height: 22 }}
-                      aria-label="Aramayı temizle"
-                      onClick={() => setSearch('')}
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
+                <InfoTooltip title="Hareket Geçmişi Tablosu">
+                  Tüm stok giriş/çıkış ve bakım hareketleri Veri Tabloları ile aynı ızgarada listelenir; arama yapabilir, sütun ekleyebilir ve Excel ile dışa aktarabilirsiniz.
+                </InfoTooltip>
               </div>
 
-              {visibleMovements.length === 0 ? (
+              {schema && movementTables.length > 0 ? (
+                <div className={local.stockGridShell}>
+                  <DynamicDataGridPanel
+                    tables={movementTables}
+                    allTables={schema.tables}
+                    relations={schema.relations}
+                    appointmentConfigs={schema.appointmentConfigs}
+                    moduleConfigs={schema.moduleConfigs}
+                    defaultNewTableModuleRole="stock_movement"
+                    allowCreateTable={false}
+                    allowCreateRelatedTable
+                    allowDeleteRow
+                    selectedTableId={selectedMovementTableId}
+                    canManageSchema={canManageSchema}
+                    refreshToken={gridRefresh}
+                    focusedDetailRowId={focusedMovementRowId}
+                    onChangeFocusedDetailRowId={setFocusedMovementRowId}
+                    onSelectTable={(id) => { setSelectedMovementTableId(id); setFocusedMovementRowId(null) }}
+                    onTableCreated={(id) => { setSelectedMovementTableId(id); refreshGridAndOverview() }}
+                    onDataMutated={refreshGridAndOverview}
+                    onNavigateToRow={(tableId, rowId) => {
+                      if (movementTables.some((table) => table.id === tableId)) {
+                        setSelectedMovementTableId(tableId)
+                        setFocusedMovementRowId(rowId)
+                      } else {
+                        openLinkedStockRecord(tableId, rowId)
+                      }
+                    }}
+                  />
+                </div>
+              ) : visibleMovements.length === 0 ? (
                 <div className={clay.emptyHero}>
                   <span className={`${clay.iconChipSm} ${clay.chipMint}`} aria-hidden="true">
                     <History size={16} color="#ffffff" />
@@ -1876,16 +1783,6 @@ export default function StokBakimSection() {
           onNavigateToRow={openLinkedStockRecord}
         />
       )}
-
-      <ConfirmModal
-        isOpen={Boolean(confirmArchive)}
-        title={confirmArchive?.kind === 'stock' ? 'Stok kalemini kaldır' : 'Bakım kaydını kaldır'}
-        message={`"${confirmArchive?.name ?? ''}" kaydı listeden kaldırılacak (arşivlenecek).`}
-        confirmText="Kaldır"
-        variant="danger"
-        onConfirm={() => void runArchive()}
-        onClose={() => setConfirmArchive(null)}
-      />
     </div>
   )
 }

@@ -1,5 +1,15 @@
 /* Stok ve Bakım bölümüne özgü duyarlı form ve çekmece ızgaraları (%100 opak, isletme-clay ile uyumlu). */
 
+.stockGridShell {
+  display: flex;
+  flex-direction: column;
+  min-height: 480px;
+  border: 1px solid var(--pc-border);
+  border-radius: 14px;
+  background: var(--pc-surface);
+  overflow: hidden;
+}
+
 .stockFormGrid {
   display: grid;
   grid-template-columns: minmax(200px, 1.55fr) minmax(130px, 1fr) minmax(110px, 0.75fr);

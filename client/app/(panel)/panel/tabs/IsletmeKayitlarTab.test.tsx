@@ -107,6 +107,8 @@ function mockFetch() {
                 ? stockSchema
                 : url.startsWith('/api/dynamic-tables/tables/t-inv/rows')
                   ? [{ id: 'inv-1', tableId: 't-inv', displayTitle: 'Kâğıt Havlu', values: { c_name: 'Kâğıt Havlu', c_qty: 3 }, relations: {} }]
+                : url.startsWith('/api/dynamic-tables/tables/t-maint/rows')
+                  ? [{ id: 'maint-1', tableId: 't-maint', displayTitle: 'Klima Ünitesi', values: { m_name: 'Klima Ünitesi', m_sched: '2026-11-28' }, relations: {} }]
                 : url.startsWith('/api/dynamic-tables/stock/overview')
                   ? stockOverview
                   : url.startsWith('/api/dynamic-tables/stock/movement')
@@ -310,6 +312,7 @@ describe('İşletme ve Kayıtlar', () => {
     expect(container.textContent).toContain('Geri al')
 
     await click(Array.from(container.querySelectorAll('[role="tab"]')).find((t) => t.textContent?.startsWith('Bakım')))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 180)) })
     expect(container.textContent).toContain('Klima Ünitesi')
     await click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === '+7g'))
     await flush()
@@ -324,7 +327,7 @@ describe('İşletme ve Kayıtlar', () => {
     expect(container.textContent).toContain('Elif Yılmaz')
   })
 
-  it('stok tablosunu sade gösterir ve miktar alanının adını değiştirmeye izin verir', async () => {
+  it('stok tablosunu Veri Tabloları ile birebir aynı ızgarada gösterir ve miktar alanının adını değiştirmeye izin verir', async () => {
     const originalFetch = mockFetch()
     const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/dynamic-tables/columns/c_qty' && init?.method === 'PUT') {
@@ -339,9 +342,13 @@ describe('İşletme ve Kayıtlar', () => {
     await flush()
 
     expect(container.textContent).toContain('Stok ve Envanter')
-    expect(container.textContent).not.toContain('Bağlı Tablolar')
-    expect(container.textContent).not.toContain('Tablo Özellikleri')
-    expect(container.textContent).not.toContain('Yeni Tablo')
+    expect(container.textContent).toContain('Başka Tabloyla Bağla')
+    expect(container.textContent).toContain('Tablo Özellikleri')
+    expect(container.textContent).toContain('Yeni Tablo')
+    expect(container.textContent).toContain('Şablon')
+    expect(container.textContent).toContain('Excel Yükle')
+    expect(container.textContent).toContain('Excel İndir')
+    expect(container.textContent).not.toContain('Diğer sütunlar için tabloyu sağa veya sola kaydırın.')
     const quantityHeader = Array.from(container.querySelectorAll('th')).find((th) => th.textContent?.includes('Miktar'))
     await click(quantityHeader?.querySelector('button[title="Sütunu düzenle"]'))
     expect(container.textContent).toContain('Stok miktarı alanı (silinemez)')
@@ -364,7 +371,7 @@ describe('İşletme ve Kayıtlar', () => {
     )).toBe(true)
   })
 
-  it('sade stok tablosuna mevcut tablodan bağlı sütun ekler', async () => {
+  it('stok tablosuna Veri Tabloları ile aynı biçimde mevcut tablodan bağlı sütun ekler', async () => {
     const originalFetch = mockFetch()
     const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/dynamic-tables/relations' && init?.method === 'POST') {
@@ -378,14 +385,10 @@ describe('İşletme ve Kayıtlar', () => {
     await click(container.querySelectorAll('[role="tab"]')[3])
     await flush()
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Sütun Ekle'))
-    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Bağlı sütun'))
-    expect(container.textContent).not.toContain('Çoklu ⇄ Çoklu')
-    expect(container.textContent).not.toContain('Yeni Tablo Oluşturup Bağla')
-    const target = container.querySelector<HTMLSelectElement>('select[aria-label="Bağlanacak tablo"]')!
-    const name = container.querySelector<HTMLInputElement>('input[placeholder^="Sütun başlığı"]')!
-    await click(name.closest('form')?.querySelector('button[type="submit"]'))
-    expect(fetchSpy.mock.calls.some(([url]) => url === '/api/dynamic-tables/relations')).toBe(false)
-    await act(async () => { target.value = 't-maint'; target.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Başka Tablodan')))
+    const targetBtn = Array.from(container.querySelectorAll('form button')).find((button) => button.textContent?.includes('Demirbaş & Periyodik Bakımlar'))
+    await click(targetBtn)
+    const name = container.querySelector<HTMLInputElement>('input[placeholder^="Alan adı"], input[placeholder^="Sütun"]')!
     await type(name, 'İlgili ekipman')
     await click(name.closest('form')?.querySelector('button[type="submit"]'))
     await flush()
@@ -393,7 +396,6 @@ describe('İşletme ve Kayıtlar', () => {
     expect(call).toBeDefined()
     expect(JSON.parse(String(call![1]?.body))).toMatchObject({
       sourceTableId: 't-inv', targetTableId: 't-maint', sourceColumnName: 'İlgili ekipman',
-      cardinality: 'many_to_many', createInverseColumn: false,
     })
   })
 
@@ -421,7 +423,7 @@ describe('İşletme ve Kayıtlar', () => {
     const header = Array.from(container.querySelectorAll('th')).find((th) => th.textContent?.includes('Ekipman'))
     await click(header?.querySelector('button[title="Sütunu düzenle"]'))
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Bağlantıyı Kaldır'))
-    expect(container.textContent).toContain('Kayıt eşleşmeleri ve diğer tablodaki bağlantı sütunu da kaldırılabilir')
+    expect(container.textContent).toContain('Emin misiniz?')
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Evet, Sil'))
     await flush()
     expect(fetchSpy.mock.calls.some(([url, init]) => url === '/api/dynamic-tables/columns/c_link' && init?.method === 'DELETE')).toBe(true)
@@ -649,9 +651,9 @@ describe('İşletme ve Kayıtlar', () => {
     await flush()
     await click(container.querySelectorAll('[role="tab"]')[3])
     await flush()
-    const tableSelector = container.querySelector<HTMLSelectElement>('select[aria-label="Görüntülenen stok tablosu"]')!
-    expect(tableSelector.options).toHaveLength(2)
-    await act(async () => { tableSelector.value = 't-second'; tableSelector.dispatchEvent(new Event('change', { bubbles: true })) })
+    const secondTableTab = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('İkinci Depo'))
+    expect(secondTableTab).toBeTruthy()
+    await click(secondTableTab)
     await click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Yeni Kalem'))
     const select = container.querySelector<HTMLSelectElement>('select[aria-label="Stok tablosu"]')!
     await act(async () => { select.value = 't-second'; select.dispatchEvent(new Event('change', { bubbles: true })) })

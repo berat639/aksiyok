@@ -1664,7 +1664,7 @@ export default function DynamicDataGridPanel({
       <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           {simpleTableView && <div className={styles.simpleScrollHint}>Diğer sütunlar için tabloyu sağa veya sola kaydırın.</div>}
-          <div ref={viewportRef} className={styles.gridViewport} style={simpleTableView ? { containerType: 'inline-size' } : undefined}
+          <div ref={viewportRef} className={styles.gridViewport} style={simpleTableView || renderRowExtra ? { containerType: 'inline-size' } : undefined}
             tabIndex={simpleTableView ? 0 : undefined} aria-label={simpleTableView ? 'Stok tablosu' : undefined}>
             <table className={styles.dataTable}>
               <thead>
