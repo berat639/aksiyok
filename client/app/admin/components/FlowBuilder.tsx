@@ -530,6 +530,16 @@ function FlowTransitionEdge({
     isSolidColored = true
   }
 
+  const isIconOnly = !isTrue && !isFalse
+  const modeTitle = isStrict
+    ? 'Sıkı Konuşma Modu (düzenlemek için tıklayın)'
+    : 'Serbest Konuşma Modu (düzenlemek için tıklayın)'
+  const badgeAriaLabel = isTrue
+    ? `Evet — ${modeTitle}`
+    : isFalse
+    ? `Hayır — ${modeTitle}`
+    : modeTitle
+
   return (
     <>
       <BaseEdge id={id} path={edgePath} markerEnd={markerEnd} style={edgeStyle} interactionWidth={22} />
@@ -545,7 +555,8 @@ function FlowTransitionEdge({
         >
           <button
             type="button"
-            title={isStrict ? 'Sıkı Konuşma Modu (düzenlemek için tıklayın)' : 'Serbest Konuşma Modu (düzenlemek için tıklayın)'}
+            title={badgeAriaLabel}
+            aria-label={badgeAriaLabel}
             onClick={e => {
               e.stopPropagation()
               d.onSelectEdge?.(id)
@@ -553,8 +564,11 @@ function FlowTransitionEdge({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 4,
-              padding: '3px 8px',
+              justifyContent: 'center',
+              gap: isIconOnly ? 0 : 4,
+              width: isIconOnly ? 24 : undefined,
+              height: isIconOnly ? 24 : undefined,
+              padding: isIconOnly ? 0 : '3px 8px',
               borderRadius: 999,
               background: badgeBg,
               border: badgeBorder,
@@ -571,26 +585,18 @@ function FlowTransitionEdge({
               <>
                 <Check size={11} strokeWidth={2.6} style={{ color: isSolidColored ? '#ffffff' : badgeColor }} />
                 <span style={{ color: isSolidColored ? '#ffffff' : badgeColor }}>Evet</span>
-                <span style={{ color: isSolidColored ? '#ffffff' : badgeColor, opacity: 0.6 }}>·</span>
               </>
             )}
             {isFalse && (
               <>
                 <X size={11} strokeWidth={2.6} style={{ color: isSolidColored ? '#ffffff' : badgeColor }} />
                 <span style={{ color: isSolidColored ? '#ffffff' : badgeColor }}>Hayır</span>
-                <span style={{ color: isSolidColored ? '#ffffff' : badgeColor, opacity: 0.6 }}>·</span>
               </>
             )}
             {isStrict ? (
-              <>
-                <Target size={11} strokeWidth={2.4} style={{ color: '#ffffff' }} />
-                <span style={{ color: '#ffffff' }}>Sıkı</span>
-              </>
+              <Target size={isIconOnly ? 12 : 11} strokeWidth={2.4} style={{ color: '#ffffff' }} />
             ) : (
-              <>
-                <MessageCircle size={11} strokeWidth={2.2} style={{ color: badgeColor }} />
-                <span style={{ color: badgeColor }}>Serbest</span>
-              </>
+              <MessageCircle size={isIconOnly ? 12 : 11} strokeWidth={2.2} style={{ color: badgeColor }} />
             )}
           </button>
         </div>
@@ -670,7 +676,14 @@ function layoutNodes(nodes: Node[], edges: Edge[]): Node[] {
   g.setGraph({ rankdir: 'TB', nodesep: 75, ranksep: 95, marginx: 30, marginy: 30 })
 
   for (const n of mainNodes) {
-    const height = n.type === 'startNode' || n.type === 'endNode' ? 54 : n.type === 'conditionNode' ? 104 : 96
+    const height =
+      n.type === 'startNode' || n.type === 'endNode'
+        ? 54
+        : n.type === 'fieldNode'
+        ? 68
+        : n.type === 'conditionNode'
+        ? 104
+        : 96
     const width = n.type === 'startNode' || n.type === 'endNode' ? 200 : 264
     g.setNode(n.id, { width, height })
   }
@@ -685,7 +698,14 @@ function layoutNodes(nodes: Node[], edges: Edge[]): Node[] {
   const positionedMain = mainNodes.map(n => {
     const pos = g.node(n.id)
     const width = n.type === 'startNode' || n.type === 'endNode' ? 200 : 264
-    const height = n.type === 'startNode' || n.type === 'endNode' ? 54 : n.type === 'conditionNode' ? 104 : 96
+    const height =
+      n.type === 'startNode' || n.type === 'endNode'
+        ? 54
+        : n.type === 'fieldNode'
+        ? 68
+        : n.type === 'conditionNode'
+        ? 104
+        : 96
     const x = Math.round((pos?.x ?? 200) - width / 2)
     const y = Math.round((pos?.y ?? 100) - height / 2)
     if (x + width > maxRight) maxRight = x + width
@@ -900,11 +920,13 @@ function FieldNode({ id, data, selected }: { id: string; data: FieldData; select
   const isSim = data._simStatus === 'active'
   const isVisited = data._simStatus === 'visited'
 
+  const hasMetaBadges = Boolean(data.required || (data.fieldType && data.fieldType !== 'text'))
+
   return (
     <div
       style={{
         position: 'relative',
-        padding: '12px 14px',
+        padding: '10px 14px',
         borderRadius: 12,
         background: 'var(--flow-node-field)',
         border: selected
@@ -914,8 +936,8 @@ function FieldNode({ id, data, selected }: { id: string; data: FieldData; select
           : data._issue?.level === 'error'
           ? '2px solid #dc2626'
           : '1.5px solid var(--flow-node-field-border)',
-        minWidth: 244,
-        maxWidth: 270,
+        minWidth: 230,
+        maxWidth: 266,
         boxShadow: selected
           ? '0 0 0 4px rgba(37,99,235,0.25), var(--pc-neo-card)'
           : isSim
@@ -941,55 +963,34 @@ function FieldNode({ id, data, selected }: { id: string; data: FieldData; select
         position={Position.Top}
         style={{ ...HANDLE_BASE_STYLE, background: 'var(--flow-node-field-border)', top: -7 }}
       />
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-        <span
-          style={{
-            fontSize: 11,
-            fontWeight: 700,
-            color: 'var(--flow-node-field-text)',
-            background: 'var(--card-bg)',
-            border: '1px solid var(--flow-node-field-border)',
-            padding: '2px 8px',
-            borderRadius: 6,
-            maxWidth: '100%',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-          title={displayLabel}
-        >
-          {isDynamicTableField ? '📊' : '📥'} {displayLabel}
-        </span>
-        <div style={{ display: 'flex', gap: 4 }}>
+      <div
+        style={{
+          paddingRight: 22,
+          fontSize: 12,
+          fontWeight: 700,
+          color: 'var(--flow-node-field-text)',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+        title={data.description ? `${displayLabel} — ${data.description}` : displayLabel}
+      >
+        {isDynamicTableField ? '📊' : '📥'} {displayLabel}
+      </div>
+      {hasMetaBadges && (
+        <div style={{ display: 'flex', gap: 5, marginTop: 6, flexWrap: 'wrap' }}>
           {data.required && (
-            <span style={{ fontSize: 9, padding: '2px 6px', background: '#ea580c', borderRadius: 8, color: '#ffffff', fontWeight: 700 }}>
+            <span style={{ fontSize: 9.5, padding: '2px 7px', background: '#ea580c', borderRadius: 999, color: '#ffffff', fontWeight: 700 }}>
               <span style={{ color: '#ffffff' }}>zorunlu</span>
             </span>
           )}
           {data.fieldType && data.fieldType !== 'text' && (
-            <span style={{ fontSize: 9, padding: '2px 6px', background: '#2563eb', borderRadius: 8, color: '#ffffff', fontWeight: 700 }}>
+            <span style={{ fontSize: 9.5, padding: '2px 7px', background: '#2563eb', borderRadius: 999, color: '#ffffff', fontWeight: 700 }}>
               <span style={{ color: '#ffffff' }}>{FIELD_TYPE_BADGE_LABELS[data.fieldType] || 'Özel'}</span>
             </span>
           )}
         </div>
-      </div>
-      <div
-        style={{
-          fontSize: 11,
-          color: 'var(--foreground)',
-          lineHeight: 1.4,
-          background: 'var(--card-bg)',
-          padding: '6px 8px',
-          borderRadius: 6,
-          border: '1px solid var(--input-border)',
-          display: '-webkit-box',
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: 'vertical',
-          overflow: 'hidden',
-        }}
-      >
-        {data.description || 'Soru metni girilmedi...'}
-      </div>
+      )}
       <Handle
         type="source"
         position={Position.Bottom}
