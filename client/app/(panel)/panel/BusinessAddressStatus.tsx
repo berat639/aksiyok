@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Bell } from 'lucide-react'
 import depth from '@/styles/clinic-depth.module.css'
 
 type AddressState = 'checking' | 'preparing' | 'waiting-device' | 'ready' | 'unavailable' | 'error'
@@ -75,27 +74,6 @@ export function BusinessAddressCard({ status }: { status: BusinessAddressStatus 
           target="_blank" rel="noopener noreferrer">
           Geçici asistan adresini aç
         </a>
-      )}
-    </div>
-  )
-}
-
-export function BusinessAddressNotification({ status }: { status: BusinessAddressStatus }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div style={{ position: 'relative' }}>
-      <button type="button" className={depth.btn} aria-label="Bildirimler" aria-expanded={open}
-        onClick={() => setOpen(value => !value)}>
-        <Bell size={18} />
-      </button>
-      {open && (
-        <div style={{
-          position: 'absolute', right: 0, top: 'calc(100% + 8px)', width: 'min(320px, calc(100vw - 24px))',
-          zIndex: 100, padding: 10, background: 'var(--card-bg)', border: '1.5px solid var(--input-border)',
-          borderRadius: 14, boxShadow: 'var(--pc-modal-shadow)',
-        }}>
-          <BusinessAddressCard status={status} />
-        </div>
       )}
     </div>
   )

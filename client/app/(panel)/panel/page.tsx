@@ -17,7 +17,7 @@ import VipAssistantTab from './tabs/VipAssistantTab'
 import PlatformClinicsTab from './tabs/PlatformClinicsTab'
 import IsletmeKayitlarTab, { type IsletmeSection, type SectionAccess } from './tabs/IsletmeKayitlarTab'
 import GelenKayitlarTab from './tabs/GelenKayitlarTab'
-import { BusinessAddressNotification, useBusinessAddressStatus } from './BusinessAddressStatus'
+import { useBusinessAddressStatus } from './BusinessAddressStatus'
 
 type Tab = 'isletme' | 'calendar' | 'patients' | 'incoming' | 'payments' | 'stok' | 'knowledge' | 'klinik' | 'integrations' | 'vip' | 'platform-clinics'
 
@@ -300,7 +300,6 @@ export default function YoneticiPage() {
         </h1>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <span style={{ fontSize: '0.78rem', color: 'var(--foreground-3)', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.name}</span>
-          {user && <BusinessAddressNotification status={addressStatus} />}
           <ThemeToggle />
           <button onClick={logout} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.78rem', color: 'var(--foreground-3)' }}>Çıkış</button>
         </div>
